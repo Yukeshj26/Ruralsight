@@ -15,6 +15,7 @@ export interface ModuleNavItem {
 export const PRIMARY_NAV: PrimaryNavItem[] = [
   { to: '/', labelKey: 'nav.overview', end: true },
   { to: '/projects', labelKey: 'nav.projects' },
+  { to: '/diagnostics', labelKey: 'nav.diagnostics' },
 ];
 
 export const MODULE_NAV: ModuleNavItem[] = [
@@ -36,6 +37,7 @@ export const IMPLEMENTED_MODULE_PATHS: ReadonlySet<string> = new Set<string>([
   '/budget-planner',
   '/follow-up',
   '/reports',
+  '/diagnostics',
 ]);
 
 export const ACTIVE_PROJECT_STORAGE_KEY = 'ruralsight.activeProjectId';

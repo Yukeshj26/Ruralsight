@@ -8,7 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,9 +24,11 @@ from app.modules.projects.models import JobRecord
 from app.modules.projects.service import ProjectService
 from app.modules.video.calibration import validate_calibration
 from app.modules.video.detector import (
+    extract_reference_frame,
     inspect_detector_status,
     probe_and_validate_video,
     run_local_pixel_inference,
+    run_yolo_self_test,
 )
 from app.modules.video.models import VideoJob
 from app.modules.video.speed import evaluate_timing_events
@@ -56,6 +59,8 @@ class CalibrationPayload(BaseModel):
     entry_line: list[list[float]] = Field(min_length=2, max_length=2)
     exit_line: list[list[float]] = Field(min_length=2, max_length=2)
     lane: str = "inbound_main"
+    direction: str = "inbound"
+    fixed_camera_confirmed: bool = True
     source: str = Field(min_length=1, max_length=200)
     homography_points: list[dict[str, Any]] | None = None
 
@@ -102,7 +107,13 @@ def _is_inference_completed(r: VideoJob) -> bool:
     return True
 
 
-def _serialize(r: VideoJob, *, model_available: bool = False) -> dict[str, Any]:
+def _serialize(
+    r: VideoJob,
+    *,
+    model_available: bool = False,
+    progress_pct: int | None = None,
+    worker_status: str | None = None,
+) -> dict[str, Any]:
     provenance = _effective_provenance(r)
     parsed_result = json.loads(r.result_json) if r.result_json else None
     if isinstance(parsed_result, dict) and "result_provenance" not in parsed_result and provenance:
@@ -126,6 +137,8 @@ def _serialize(r: VideoJob, *, model_available: bool = False) -> dict[str, Any]:
         "video_fps": r.video_fps,
         "video_error": r.video_error,
         "active_worker_job_id": r.active_worker_job_id,
+        "progress_pct": progress_pct if progress_pct is not None else (100 if r.status == "completed" else 0),
+        "worker_status": worker_status,
         "model_available": bool(model_available),
         "result_provenance": provenance,
         "inference_completed": _is_inference_completed(r),
@@ -141,6 +154,15 @@ def _serialize(r: VideoJob, *, model_available: bool = False) -> dict[str, Any]:
         "created_at": r.created_at.isoformat(),
         "updated_at": r.updated_at.isoformat(),
     }
+
+
+def _job_progress(session: Session, row: VideoJob) -> tuple[int | None, str | None]:
+    if not row.active_worker_job_id:
+        return None, None
+    wj = session.get(JobRecord, row.active_worker_job_id)
+    if wj is None:
+        return None, None
+    return int(wj.progress_pct), str(wj.status)
 
 
 def _invalidate_outputs(row: VideoJob) -> None:
@@ -161,16 +183,47 @@ def _get_job(session: Session, project_id: str, job_id: str) -> VideoJob:
     return row
 
 
-def _model_available(request: Request) -> bool:
+def _detector_status(request: Request) -> dict[str, Any]:
     s = request.app.state.settings
-    return bool(inspect_detector_status(s.models_dir, vision_python=s.vision_python)["ai_inference_available"])
+    return inspect_detector_status(
+        s.models_dir,
+        vision_python=s.vision_python,
+        diagnostics_dir=s.runtime_dir / "diagnostics",
+    )
+
+
+def _model_available(request: Request) -> bool:
+    return bool(_detector_status(request)["ai_inference_available"])
 
 
 @router.get("/model-status")
 def model_status(project_id: str, request: Request, session: Session = Depends(get_session)) -> dict[str, Any]:
     ProjectService(session).get_project(project_id)
+    return _detector_status(request)
+
+
+@router.post("/self-test")
+def trigger_self_test(project_id: str, request: Request, session: Session = Depends(get_session)) -> dict[str, Any]:
+    """Run an explicit CPU YOLO inference smoke test against Ultralytics' packaged bus.jpg."""
+    ProjectService(session).get_project(project_id)
     s = request.app.state.settings
-    return inspect_detector_status(s.models_dir, vision_python=s.vision_python)
+    try:
+        return run_yolo_self_test(
+            s.models_dir,
+            s.runtime_dir / "diagnostics",
+            vision_python=s.vision_python,
+        )
+    except Exception as exc:
+        raise ValidationDomainError(str(exc)) from exc
+
+
+@router.get("/self-test/image")
+def get_self_test_image(project_id: str, request: Request, session: Session = Depends(get_session)) -> FileResponse:
+    ProjectService(session).get_project(project_id)
+    img_path = (request.app.state.settings.runtime_dir / "diagnostics" / "yolo_self_test_annotated.jpg").resolve()
+    if not img_path.is_file():
+        raise NotFoundError("No self-test annotated image available yet.")
+    return FileResponse(img_path, media_type="image/jpeg")
 
 
 @router.get("/jobs", response_model=ResultEnvelope[list[dict]])
@@ -182,10 +235,14 @@ def list_jobs(
     rows = session.scalars(
         select(VideoJob).where(VideoJob.project_id == project_id).order_by(VideoJob.created_at.desc())
     ).all()
+    items = []
+    for r in rows:
+        pct, ws = _job_progress(session, r)
+        items.append(_serialize(r, model_available=avail, progress_pct=pct, worker_status=ws))
     return ResultEnvelope(
-        data=[_serialize(r, model_available=avail) for r in rows],
-        sample_count=len(rows),
-        source_status="simulated" if project.mode == "DEMO" else ("ok" if rows else "unknown"),
+        data=items,
+        sample_count=len(items),
+        source_status="simulated" if project.mode == "DEMO" else ("ok" if items else "unknown"),
         revision=project.revision,
     )
 
@@ -196,7 +253,7 @@ def create_job(
 ) -> dict[str, Any]:
     project = ProjectService(session).get_project(project_id)
     site = GeographyService(session).get_site(project_id, payload.site_id)
-    detector = inspect_detector_status(request.app.state.settings.models_dir)
+    detector = _detector_status(request)
     avail = bool(detector["ai_inference_available"])
     if payload.source_mode == "video_file" and not avail:
         status_label = "weights_unavailable"
@@ -238,7 +295,52 @@ def get_job(
     project_id: str, job_id: str, request: Request, session: Session = Depends(get_session)
 ) -> dict[str, Any]:
     ProjectService(session).get_project(project_id)
-    return _serialize(_get_job(session, project_id, job_id), model_available=_model_available(request))
+    row = _get_job(session, project_id, job_id)
+    pct, ws = _job_progress(session, row)
+    return _serialize(row, model_available=_model_available(request), progress_pct=pct, worker_status=ws)
+
+
+@router.get("/jobs/{job_id}/media-stream")
+def stream_uploaded_video(
+    project_id: str, job_id: str, request: Request, session: Session = Depends(get_session)
+) -> FileResponse:
+    ProjectService(session).get_project(project_id)
+    row = _get_job(session, project_id, job_id)
+    if not row.stored_filename:
+        raise NotFoundError("No uploaded video clip for this job.")
+    base = (request.app.state.settings.video_dir / project_id).resolve()
+    fpath = (base / row.stored_filename).resolve()
+    if base not in fpath.parents or not fpath.is_file():
+        raise NotFoundError("Stored video clip missing.")
+    ext = fpath.suffix.lower()
+    mime = "video/webm" if ext == ".webm" else "video/quicktime" if ext == ".mov" else "video/mp4"
+    return FileResponse(fpath, media_type=mime)
+
+
+@router.get("/jobs/{job_id}/preview-frame")
+def get_preview_frame(
+    project_id: str,
+    job_id: str,
+    request: Request,
+    t: float = Query(default=0.0, ge=0.0),
+    session: Session = Depends(get_session),
+) -> FileResponse:
+    ProjectService(session).get_project(project_id)
+    row = _get_job(session, project_id, job_id)
+    if not row.stored_filename:
+        raise NotFoundError("No uploaded video clip for this job.")
+    s = request.app.state.settings
+    base = (s.video_dir / project_id).resolve()
+    fpath = (base / row.stored_filename).resolve()
+    if base not in fpath.parents or not fpath.is_file():
+        raise NotFoundError("Stored video clip missing.")
+    frame_dir = (s.runtime_dir / "diagnostics" / "frames").resolve()
+    frame_out = frame_dir / f"{row.id}_{int(t * 10)}.jpg"
+    try:
+        extract_reference_frame(fpath, frame_out, timestamp_s=t, vision_python=s.vision_python)
+    except Exception as exc:
+        raise ValidationDomainError(f"Could not extract video frame: {str(exc)[:180]}") from exc
+    return FileResponse(frame_out, media_type="image/jpeg")
 
 
 _ALLOWED_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".mkv"}
@@ -282,7 +384,11 @@ async def upload_video_file(
     dest = proj_dir / stored
     dest.write_bytes(data)
 
-    probe = probe_and_validate_video(dest, max_duration_s=settings.max_video_duration_s)
+    probe = probe_and_validate_video(
+        dest,
+        max_duration_s=settings.max_video_duration_s,
+        vision_python=settings.vision_python,
+    )
     if not probe.get("valid_container"):
         dest.unlink(missing_ok=True)
         raise ValidationDomainError(str(probe.get("error") or "Invalid or corrupted video file."))

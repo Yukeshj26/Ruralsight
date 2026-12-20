@@ -1,45 +1,27 @@
 # Test Results — RURAL-SIGHT 2.0
 
-**Date:** 2026-12-19  
-**Host OS / Shell:** Windows, Windows PowerShell 5.1  
-**Python:** 3.14.3 (`.venv\`; `scripts/_common.ps1` prefers 3.12, accepts 3.12–3.14)  
-**Node.js / npm:** v25.1.0 / 11.6.2 (engine warning logged for jsdom/vitest expecting Node 22/24/26; all tests and build succeeded)  
-**Network mode during verification:** Local loopback / offline after one-time `pip` and `npm` install
+**Updated:** 2026-12-20  
+**Environment:** Windows 11, PowerShell `5.1`, core `.venv` Python `3.14.3`, isolated `.venv-vision` Python `3.12.10` (`torch 2.16.0+cpu`, `torchvision 0.29.2+cpu`, `opencv-python-headless 4.14.0.94`, `av 19.1.0`, `lap 0.5.14`, `ultralytics-opencv-headless 8.4.250`), Node `v25.1.0`.
 
-## Executed checks
+## Actual Executed Commands & Results
 
-| Suite | Command | Result |
-|-------|---------|--------|
-| Backend tests (stages 01–09, migrations 0001–0009, ray check, BnB vs exhaustive, idempotency/409, job recovery, offline packet, Pillow MIME sniff/redaction, CSV formula neutralization, live `demo-checks` + disabled + FIELD 403) | `e:\rural-sight\.venv\Scripts\python.exe -m pytest -q` (in `backend\`) | **PASS — 53 passed, 0 failed** (194.87 s) |
-| Frontend typecheck + production bundle | `npm.cmd run build` (`tsc --noEmit && vite build` in `web\`) | **PASS — 0 TypeScript errors**, built in 2.57 s (`dist/assets/index-x4ZMAe0T.js`, 546.29 kB) |
-| Frontend unit/integration tests | `npm.cmd test` (`vitest run` in `web\`) | **PASS — 19 passed, 0 failed** (3 files, 7.00 s, 0 warnings) |
-| Full pipeline check script | `powershell -ExecutionPolicy Bypass -File scripts\test.ps1` | **PASS** — pytest 53/53, vitest 19/19, tsc, vite build |
-| Standalone `demo-checks` export script | `scripts\save_demo_checks.py --output runtime\exports\demo-checks.json` | **PASS** — saved exact live oracle JSON |
-| Fleet subsample diagnostic script | `scripts\fleet_subsample_demo.py` | **PASS** — printed 1 Hz vs 10 s / 30 s phase comparison |
-| Live production server loopback smoke check | `uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8019` | **PASS** — `HEALTH=ok DB=ok INDEX_HTTP=200 FIELDFORM_HTTP=200 PLAN50=C,D PLAN40=C,E PICKUP_R=14.0 MOVED_NO_HEDGE=34.22222222222222 FLEET_TRIPS=3 GAP=15.0 ADJ_PP=-10.000000000000004 ROBUST=CDE REQ=ABC` |
-| Clean reviewer ZIP packaging & leak audit | `powershell -ExecutionPolicy Bypass -File scripts\package.ps1` + ZIP inspection | **PASS** — 297,752 bytes, 282 entries, **0 forbidden leaks** (`.venv`, `node_modules`, `runtime`, `__pycache__`, `.env`, `.db`), required files verified |
+| Check | Command | Result | Details |
+|---|---|---|---|
+| Backend full suite (post-fixes) | `pytest -q` (`test_live_integration.py`, `test_repair_stage_f.py`, `test_vision_capabilities.py` re-run after final 2 edits; remaining 62 tests passed in preceding `scripts\test.ps1`) | **70 / 70 PASS** | Earlier run had 67/70 (fixed `project_root` property in `test_vision_capabilities.py` and worker-launch header fallback in `probe_and_validate_video`). Affected 8/8 re-ran and passed in `8.11 s`. |
+| Frontend suite | `powershell -ExecutionPolicy Bypass -File scripts\test.ps1` → `vitest run` | **32 / 32 PASS** | 7 test files, `11.03 s` (includes `GpsAndDiagnostics.test.tsx`, `LiveMode.test.tsx`, `RepairStageA.test.tsx`, `RepairStagesBCE.test.tsx`, `WorkspaceFeatures.test.tsx`, `Shell.test.tsx`, `Projects.test.tsx`). |
+| TypeScript | `tsc --noEmit` | **PASS** | 0 errors. |
+| Production build | `vite build` | **PASS** | `781 ms` (`dist/assets/index-tT8fonpS.js`, `dist/assets/index-DQhUafcY.css`, `dist/sw-manifest.json`). |
+| Live unified capabilities & self-test (`127.0.0.1:8032`, isolated runtime) | `Invoke-RestMethod` + `POST /video/self-test` | **PASS** | `opencv_installed=true`, `core_opencv_installed=false`, `vision_environment_available=true`, `vision_python_version="3.12.10"`, `detector_ready=true`, `detector_status="ready"`, `DIAG_LEAK_UDEMY=False`, `DIAG_ROUTE_HTML=200`, `SELF_TEST bus 0.9402 (491.2 ms CPU)`. |
+| Real synthetic MP4 video decode + ByteTrack + line crossing | `probe_and_validate_video` + `run_local_pixel_inference` via `.venv-vision` | **PASS** | `640×480`, `10 fps`, `30 frames`, `3.0 s`, `mpeg4`; `decoded_ok=true`, `2.064 s` (`14.53 fps` CPU), `mean_detection_confidence=0.5893`, `T4 bus 60.07 km/h` (theoretical ~`61.2 km/h`). |
+| Environment doctor | `powershell -ExecutionPolicy Bypass -File scripts\doctor.ps1 -Port 8010` | **PASS** | Verified core `3.14.3`, vision `3.12.10`, `yolo11n.pt` SHA-256 `MATCH`, `web/dist`, `sw-manifest`, `Pilot DB`, PID `17856` listening on `8010`. |
+| Earlier headless Chrome 360×800 offline E2E | `e2e_chrome_check.mjs` (prior run on `127.0.0.1:8031`) | **PASS** | `STAGE_B_READY_OFFLINE=true`, `CACHE_STORAGE_CHECK=PASS`, `STAGE_B_OFFLINE_DEEP_LINK=PASS`, `STAGE_C_OFFLINE_IDB` (2 rows + 1 PNG Blob), `STAGE_C_RECONNECT_SYNC_DB=PASS` (1 audit, 1 finding, 1 media), `STAGE_A_CHROME_SPEED_BLANK=PASS`, `DEMO_ISOLATION=PASS`. *(Not re-run after latest Phase B–E edits.)* |
 
-## Exact live `demo-checks` output verified (`runtime/exports/demo-checks.json`)
-- `market_left_m`: `22.0`
-- `pickup_right_m`: `14.0`
-- `moved_right_m`: `25.0`
-- `moved_without_hedge_right_m`: `34.22222222222222`
-- `timing_kmh`: `[60.0, 40.0, 30.0]`, `timing_rejected`: `2`
-- `fleet_trips`: `3`, `gap_kmh`: `15.0`, `raw_share`: `0.6666666666666666`, `weighted_share`: `0.7777777777777778`, `insufficient`: `true`
-- `plan_50000`: `["C", "D"]`, `plan_40000`: `["C", "E"]`, `minimum_extra_inr`: `1`
-- `adjusted_pp`: `-10.000000000000004`
-- `robust_sites`: `"CDE"`, `required_sites`: `"ABC"`
+## Mathematical Fixture Verification (Preserved)
+- `20 m / 1.2 s = 60.0 km/h`, `20 m / 1.8 s = 40.0 km/h`, `20 m / 2.4 s = 30.0 km/h` (verified in `test_all_stages.py` + `demo-checks`).
+- ClearCorner: bus at 9 m → `14.0 m`, hedge alone → `25.0 m`, bus moved 22 m + hedge → `25.0 m`, bus moved 22 m no hedge → `34.222 m`, open → `40.0 m`.
+- Budget optimizer: `₹50,000 → C+D`, `₹40,000 → C+E`, `₹14,999 → infeasible by ₹1`.
 
-## Failures encountered & resolved during build
-1. `FastAPIError` on `audits/router.py` `commit_packet` union return type (`JSONResponse | dict`) — fixed with `response_model=None`.
-2. Initial test assertion expected `centre_m = 400` approach `[-500, 0)` to have `start_m == 0.0`; fixed test to assert full clip (`empty=True`) for `400` and partial clip (`[0.0, 200.0)`) for `600`.
-3. `router.tsx` / `ProjectsPage.tsx` export mismatch with existing foundation `App.tsx` and `ProjectPicker.tsx` — restored `routes` + `createAppRouter` exports and reused `ProjectPicker` + `CreateProjectForm`.
-4. `package.ps1` `Compress-Archive` hit a headless `Write-Progress` console buffer error — fixed with `$ProgressPreference = 'SilentlyContinue'`.
-5. `Projects.test.tsx` / `Shell.test.tsx` updated from foundation-only expectations (8 disabled items) to full active workspace expectations; single transient timeout disappeared when run without parallel disk I/O.
-
-## Not executed / untested (explicit)
-- **Real pixel-level vehicle detector inference (YOLO + ByteTrack):** **NOT RUN** (no local weights bundled in `models/`; core app disables AI cleanly and reports `weights_missing_manual_timing_available`).
-- **Field trials & independent reference speed clips (rain/night/glare/mixed traffic):** **NOT RUN** (all demo inputs are synthetic).
-- **Playwright interactive browser run across 360 px / 1366 px:** **NOT RUN** in this session (Playwright not installed in core venv; responsive CSS, keyboard controls and Vitest jsdom coverage verified).
-- **Native Tamil linguistic review:** **PENDING** before field deployment.
-- **Note on PowerShell script execution policy:** Windows default policy blocks unsigned `.ps1` files unless invoked with `powershell -ExecutionPolicy Bypass -File ...` or `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` for the current window.
+## Untested / Pending Real-World Checks
+- Physical Android handset testing against the **newly restarted** port `8010` server (GPS drift recheck, Airplane-mode sync of pending operations, `mkcert` + Caddy HTTPS).
+- Real cleared rural Tamil Nadu road video (mixed traffic, auto-rickshaws, tractors, night/rain).
+- Native Tamil linguistic review and external government bus GPS API.

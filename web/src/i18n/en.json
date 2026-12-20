@@ -5,6 +5,7 @@
   "nav.label": "Main navigation",
   "nav.overview": "Overview",
   "nav.projects": "Projects",
+  "nav.diagnostics": "Diagnostics",
   "nav.modules": "Planning workspace",
   "nav.planned": "Planned",
   "nav.unknown": "Status unknown",

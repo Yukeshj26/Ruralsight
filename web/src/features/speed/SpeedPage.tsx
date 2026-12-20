@@ -5,6 +5,7 @@ import { useShell } from '../../app/Shell';
 import type { Project, ResultEnvelope, Site } from '../../api/types';
 import { EmptyState } from '../../components/EmptyState';
 import { StatusBadge } from '../../components/StatusBadge';
+import { CalibrationEditor, type CalibrationData } from './CalibrationEditor';
 import { JourneyRecorder } from './JourneyRecorder';
 
 interface VideoJob {
@@ -19,10 +20,14 @@ interface VideoJob {
   video_width?: number | null;
   video_height?: number | null;
   video_error?: string | null;
+  active_worker_job_id?: string | null;
+  progress_pct?: number;
+  worker_status?: string | null;
   model_available?: boolean;
   inference_completed?: boolean;
   result_provenance?: string | null;
   calibration_valid?: boolean;
+  calibration?: CalibrationData | null;
   error_message?: string | null;
   source?: string;
   result: {
@@ -30,6 +35,12 @@ interface VideoJob {
     result_provenance?: string;
     valid_count: number;
     rejected_count: number;
+    decoded_frames?: number;
+    processing_duration_s?: number;
+    avg_fps_processed?: number | null;
+    mean_detection_confidence?: number | null;
+    frame_detection_counts?: Record<string, number>;
+    model_name?: string;
     accepted: { id: string; elapsed_s: number; v_central_kmh: number; v_low_kmh: number; v_high_kmh: number; classification: string }[];
     rejected: { id: string; reason: string }[];
     summary: { median_kmh: number | null; p85_nearest_rank_kmh: number | null; conservative_share_range: [number, number] | null };
@@ -38,9 +49,18 @@ interface VideoJob {
 
 interface ModelStatus {
   ai_inference_available: boolean;
+  detector_ready?: boolean;
+  detector_status?: string;
   opencv_installed: boolean;
+  vision_environment_available?: boolean;
+  vision_python_version?: string | null;
+  pytorch_available?: boolean;
+  bytetrack_available?: boolean;
   ultralytics_installed: boolean;
   pyav_installed?: boolean;
+  model_checksum_valid?: boolean;
+  active_model?: string | null;
+  opencv_conflict_warning?: string | null;
   status_message: string | null;
   supported_classes: string[];
   plate_ocr_enabled: boolean;
@@ -189,6 +209,7 @@ function SpeedEditor({
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
   const [recordingCam, setRecordingCam] = useState(false);
   const [camMsg, setCamMsg] = useState<string | null>(null);
+  const [calibratingJobId, setCalibratingJobId] = useState<string | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const previewUrlRef = useRef<string | null>(null);
@@ -318,6 +339,14 @@ function SpeedEditor({
     loadVideo();
     loadFleet();
   }, [loadVideo, loadFleet]);
+
+  // Poll real worker progress only while a video job is queued or running.
+  useEffect(() => {
+    const active = jobs.some((j) => j.status === 'queued' || j.status === 'running');
+    if (!active) return;
+    const t = window.setInterval(() => loadVideo(), 1500);
+    return () => window.clearInterval(t);
+  }, [jobs, loadVideo]);
 
   const uploadVideoClip = async () => {
     if (!site || !videoFile) return;
@@ -497,13 +526,19 @@ function SpeedEditor({
               </StatusBadge>
             </div>
             <p className="muted" style={{ fontSize: '0.82rem', marginTop: '0.5rem', marginBottom: 0 }}>
-              Model available: <strong>{modelStatus?.ai_inference_available ? 'Yes' : 'No'}</strong> ·
+              Detector ready: <strong>{modelStatus?.ai_inference_available ? 'Yes' : 'No'}</strong>
+              {modelStatus?.active_model && <> · Model: <strong>{modelStatus.active_model}</strong> (SHA-256 {modelStatus.model_checksum_valid ? 'verified' : 'invalid'})</>} ·
+              Vision Python: <strong>{modelStatus?.vision_python_version ?? (modelStatus?.vision_environment_available ? 'active' : 'unavailable')}</strong> ·
               OpenCV: <strong>{modelStatus?.opencv_installed ? 'Yes' : 'No'}</strong> ·
-              Ultralytics: <strong>{modelStatus?.ultralytics_installed ? 'Yes' : 'No'}</strong> ·
-              PyAV PTS decoder: <strong>{modelStatus?.pyav_installed ? 'Yes' : 'No'}</strong> ·
-              Supported classes: {modelStatus?.supported_classes.join(', ') ?? 'motorcycle, car, bus, truck'}.
-              Plate OCR disabled. No cloud uploads.
+              PyTorch: <strong>{modelStatus?.pytorch_available ? 'Yes' : 'No'}</strong> ·
+              YOLO: <strong>{modelStatus?.ultralytics_installed ? 'Yes' : 'No'}</strong> ·
+              ByteTrack: <strong>{modelStatus?.bytetrack_available ? 'Yes' : 'No'}</strong> ·
+              PyAV: <strong>{modelStatus?.pyav_installed ? 'Yes' : 'No'}</strong> ·
+              Plate OCR disabled.
             </p>
+            {modelStatus?.opencv_conflict_warning && (
+              <div className="notice notice--warning" style={{ marginTop: '0.5rem', marginBottom: 0 }}>{modelStatus.opencv_conflict_warning}</div>
+            )}
             <div className="row-wrap" style={{ marginTop: '0.75rem' }}>
               {!recordingCam ? (
                 <button type="button" className="button button--secondary button--small" onClick={() => void startStationaryRecording()}>
@@ -591,12 +626,23 @@ function SpeedEditor({
                   </span>
                 </div>
                 <div className="row-wrap">
-                  <StatusBadge tone={job.status === 'completed' ? 'success' : job.status === 'failed' ? 'danger' : 'warning'}>{job.status}</StatusBadge>
-                  {job.source_mode === 'video_file' && (
+                  <StatusBadge tone={job.status === 'completed' ? 'success' : job.status === 'failed' ? 'danger' : 'warning'}>
+                    {job.status}{(job.status === 'running' || job.status === 'queued') ? ` ${job.progress_pct ?? 0}%` : ''}
+                  </StatusBadge>
+                  {job.source_mode === 'video_file' && job.has_uploaded_video && (
                     <button
                       type="button"
                       className="button button--secondary button--small"
-                      disabled={!job.model_available || !job.has_uploaded_video || !job.calibration_valid || job.status === 'running'}
+                      onClick={() => setCalibratingJobId(calibratingJobId === job.id ? null : job.id)}
+                    >
+                      {job.calibration_valid ? 'Edit calibration' : 'Calibrate lines'}
+                    </button>
+                  )}
+                  {job.source_mode === 'video_file' && (
+                    <button
+                      type="button"
+                      className="button button--primary button--small"
+                      disabled={!job.model_available || !job.has_uploaded_video || !job.calibration_valid || job.status === 'running' || job.status === 'queued'}
                       onClick={() => void handleRunAnalyze(job.id)}
                     >
                       Analyze video
@@ -611,9 +657,22 @@ function SpeedEditor({
                   <button type="button" className="button button--danger button--small" onClick={() => void handleDeleteJob(job.id)}>Delete</button>
                 </div>
               </div>
+              {calibratingJobId === job.id && (
+                <CalibrationEditor
+                  projectId={project.id}
+                  jobId={job.id}
+                  videoWidth={job.video_width ?? null}
+                  videoHeight={job.video_height ?? null}
+                  videoDurationS={job.video_duration_s ?? null}
+                  initialCalibration={job.calibration ?? null}
+                  onSaved={() => { setCalibratingJobId(null); loadVideo(); }}
+                  onClose={() => setCalibratingJobId(null)}
+                />
+              )}
               {job.video_validated && (
                 <p className="muted" style={{ fontSize: '0.8rem', marginTop: 0 }}>
                   Decoded clip: {job.video_width}×{job.video_height}, {job.video_duration_s?.toFixed(2) ?? '—'} s
+                  {job.result?.decoded_frames ? ` · Analyzed ${job.result.decoded_frames} frames in ${job.result.processing_duration_s ?? '—'} s (${job.result.avg_fps_processed ?? '—'} fps CPU, mean conf ${job.result.mean_detection_confidence ?? '—'})` : ''}
                 </p>
               )}
               {(job.error_message || job.video_error) && (

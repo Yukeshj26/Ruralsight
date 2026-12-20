@@ -65,12 +65,13 @@ export function PlanningPage() {
   const [plan, setPlan] = useState<PlanSolveResult | null>(null);
   const [requireAB, setRequireAB] = useState(false);
   const [camera, setCamera] = useState<CameraResult | null>(null);
-  const [newCode, setNewCode] = useState('F');
-  const [newName, setNewName] = useState('Sign visibility study');
-  const [newUpfront, setNewUpfront] = useState('9000');
-  const [newAnnual, setNewAnnual] = useState('1000');
-  const [newLow, setNewLow] = useState('3');
-  const [newHigh, setNewHigh] = useState('5');
+  const isDemo = activeProject?.mode === 'DEMO';
+  const [newCode, setNewCode] = useState(isDemo ? 'F' : '');
+  const [newName, setNewName] = useState(isDemo ? 'Sign visibility study' : '');
+  const [newUpfront, setNewUpfront] = useState(isDemo ? '9000' : '');
+  const [newAnnual, setNewAnnual] = useState(isDemo ? '1000' : '');
+  const [newLow, setNewLow] = useState(isDemo ? '3' : '');
+  const [newHigh, setNewHigh] = useState(isDemo ? '5' : '');
   const [msg, setMsg] = useState<string | null>(null);
 
   const loadMeta = useCallback(() => {
@@ -130,6 +131,12 @@ export function PlanningPage() {
     } else {
       setBudget(0);
       setMandatory('');
+      setNewCode('');
+      setNewName('');
+      setNewUpfront('');
+      setNewAnnual('');
+      setNewLow('');
+      setNewHigh('');
       setPlan(null);
       setCamera(null);
     }

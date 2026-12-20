@@ -39,6 +39,7 @@ FRONTEND_ROUTES = {
     "budget-planner",
     "follow-up",
     "reports",
+    "diagnostics",
 }
 
 _STATUS_CODES = {

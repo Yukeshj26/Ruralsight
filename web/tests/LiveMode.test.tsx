@@ -39,6 +39,11 @@ describe('Live FIELD mode, Google Maps links, GPS errors and offline sync', () =
       ...navigator,
       geolocation: {
         getCurrentPosition: (_ok: unknown, err: (e: { code: number }) => void) => err({ code: 1 }),
+        watchPosition: (_ok: unknown, err: (e: { code: number }) => void) => {
+          err({ code: 1 });
+          return 1;
+        },
+        clearWatch: () => {},
       },
     });
     mockApi({

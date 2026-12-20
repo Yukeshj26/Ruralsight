@@ -149,6 +149,9 @@ export function Shell() {
 
   const mainRef = useRef<HTMLElement>(null);
   const prevHealthRef = useRef<HealthState>('checking');
+  const queueScopeRef = useRef<QueueScope | undefined>(undefined);
+  const syncNowRef = useRef<(() => Promise<SyncResult>) | null>(null);
+  const runHealthRef = useRef<(() => Promise<void>) | null>(null);
 
   const operatorKey = useMemo(() => {
     if (authState.authenticated && authState.project_id) {
@@ -173,6 +176,8 @@ export function Shell() {
       operatorKey,
     };
   }, [activeProject, operatorKey]);
+
+  queueScopeRef.current = queueScope;
 
   const refreshSyncQueue = useCallback(async (overrideScope?: QueueScope) => {
     const scope = overrideScope ?? queueScope;
@@ -347,10 +352,13 @@ export function Shell() {
     const recovered = prevHealthRef.current !== 'ok' && next === 'ok';
     prevHealthRef.current = next;
     setHealth(next);
-    if (recovered && queueScope?.projectId) {
-      void syncNow();
+    if (recovered && queueScopeRef.current?.projectId) {
+      void syncNowRef.current?.();
     }
-  }, [queueScope?.projectId, syncNow]);
+  }, []);
+
+  syncNowRef.current = syncNow;
+  runHealthRef.current = runHealthCheck;
 
   useEffect(() => {
     const offAuth = onAuthExpired(() => {
@@ -383,25 +391,44 @@ export function Shell() {
       void reloadCapabilities();
       void reloadProjects();
     })();
-    const timer = window.setInterval(() => void runHealthCheck(), HEALTH_POLL_MS);
+    const timer = window.setInterval(() => void runHealthRef.current?.(), HEALTH_POLL_MS);
     const onOnline = () => {
-      void runHealthCheck();
-      void syncNow();
+      void runHealthRef.current?.();
+      void syncNowRef.current?.();
     };
     const onFocus = () => {
       if (typeof navigator === 'undefined' || navigator.onLine) {
-        void syncNow();
+        void runHealthRef.current?.();
+        void syncNowRef.current?.();
+      }
+    };
+    const onVis = () => {
+      if (!document.hidden && (typeof navigator === 'undefined' || navigator.onLine)) {
+        void runHealthRef.current?.();
+        void syncNowRef.current?.();
       }
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVis);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Automatically attempt sync once when active project scope changes while server is reachable.
+  const lastAutoSyncProjectRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeProject?.id || health !== 'ok') return;
+    const key = `${activeProject.id}:${operatorKey}`;
+    if (lastAutoSyncProjectRef.current === key) return;
+    lastAutoSyncProjectRef.current = key;
+    void syncNowRef.current?.();
+  }, [activeProject?.id, operatorKey, health]);
 
   useEffect(() => {
     void refreshSyncQueue();

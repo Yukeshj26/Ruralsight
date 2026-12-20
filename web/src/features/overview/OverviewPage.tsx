@@ -10,6 +10,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { useI18n } from '../../i18n';
 import { enqueueInspection, generateRequestId } from '../../offline/db';
 import { googleMapsPinUrl, googleMapsSatelliteUrl, isValidWgs84 } from './geoLinks';
+import { acquireBestGpsFix, classifyGpsAccuracy } from './gps';
 
 interface SpeedDist {
   count: number;
@@ -116,6 +117,8 @@ function LeafletMapView({
   lengthM,
   activeSiteId,
   pickedCoords,
+  phoneFixAccuracyM,
+  showZones = true,
   onSelectSite,
   onPickCoords,
   showOsmTiles,
@@ -126,6 +129,8 @@ function LeafletMapView({
   lengthM: number;
   activeSiteId: string | null;
   pickedCoords: { lat: number; lon: number } | null;
+  phoneFixAccuracyM?: number | null;
+  showZones?: boolean;
   onSelectSite: (id: string) => void;
   onPickCoords?: (lat: number, lon: number) => void;
   showOsmTiles: boolean;
@@ -182,6 +187,15 @@ function LeafletMapView({
         }
 
         if (pickedCoords) {
+          if (phoneFixAccuracyM && phoneFixAccuracyM > 0) {
+            L.circle([pickedCoords.lat, pickedCoords.lon], {
+              radius: phoneFixAccuracyM,
+              color: '#4e7a54',
+              weight: 1.5,
+              fillColor: '#4e7a54',
+              fillOpacity: 0.12,
+            }).addTo(map);
+          }
           L.circleMarker([pickedCoords.lat, pickedCoords.lon], {
             radius: 9,
             color: '#2c2c2c',
@@ -217,13 +231,15 @@ function LeafletMapView({
         L.polyline([[0, 0], [0, w]], { color: '#faf7f2', weight: 1.5, dashArray: '8 8' }).addTo(map);
 
         const colors: Record<string, string> = { approach: '#d7c8ae', transition: '#e4b363', core: '#c4714a' };
-        for (const sz of zones) {
-          for (const [zName, zb] of Object.entries(sz.zones)) {
-            if (zb.empty || zb.start_m === null || zb.end_m === null) continue;
-            L.rectangle(
-              [[-18, zb.start_m * scale], [18, zb.end_m * scale]],
-              { color: colors[zName] ?? '#999', weight: 1, fillOpacity: 0.35 },
-            ).addTo(map).bindTooltip(`${sz.site_code} ${zName}: ${zb.start_m.toFixed(0)}–${zb.end_m.toFixed(0)} m`);
+        if (showZones) {
+          for (const sz of zones) {
+            for (const [zName, zb] of Object.entries(sz.zones)) {
+              if (zb.empty || zb.start_m === null || zb.end_m === null) continue;
+              L.rectangle(
+                [[-18, zb.start_m * scale], [18, zb.end_m * scale]],
+                { color: colors[zName] ?? '#999', weight: 1, fillOpacity: 0.35 },
+              ).addTo(map).bindTooltip(`${sz.site_code} ${zName}: ${zb.start_m.toFixed(0)}–${zb.end_m.toFixed(0)} m`);
+            }
           }
         }
 
@@ -250,7 +266,7 @@ function LeafletMapView({
       mapRef.current?.remove();
       mapRef.current = null;
     };
-  }, [useGeographic, gpsSites.length, zones, lengthM, activeSiteId, pickedCoords, showOsmTiles, onSelectSite, onPickCoords, sites]);
+  }, [useGeographic, gpsSites.length, zones, lengthM, activeSiteId, pickedCoords, phoneFixAccuracyM, showZones, showOsmTiles, onSelectSite, onPickCoords, sites]);
 
   return (
     <div
@@ -278,8 +294,11 @@ export function OverviewPage() {
 
   // Real GPS / OSM state (FIELD mode)
   const [showOsmTiles, setShowOsmTiles] = useState(false);
+  const [showZones, setShowZones] = useState(true);
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const gpsCancelRef = useRef<(() => void) | null>(null);
   const [pickedLat, setPickedLat] = useState<string>('');
   const [pickedLon, setPickedLon] = useState<string>('');
   const [pickedAcc, setPickedAcc] = useState<string>('');
@@ -287,6 +306,8 @@ export function OverviewPage() {
   const [newVillage, setNewVillage] = useState('');
   const [newDistrict, setNewDistrict] = useState('');
   const [newRoadName, setNewRoadName] = useState('');
+
+  useEffect(() => () => { gpsCancelRef.current?.(); }, []);
 
   // Corridor & site creation for empty FIELD projects
   const [newCorCode, setNewCorCode] = useState('C01');
@@ -365,41 +386,57 @@ export function OverviewPage() {
 
   const captureBrowserGps = () => {
     setGpsError(null);
+    gpsCancelRef.current?.();
     if (typeof window !== 'undefined' && !window.isSecureContext) {
       setGpsError('Insecure context: browser GPS requires HTTPS or http://127.0.0.1. Enter coordinates manually or save without location.');
       return;
     }
-    setGpsStatus('Requesting device GPS location…');
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGpsStatus(null);
       setGpsError('Browser Geolocation API is not supported on this device. Enter coordinates manually or click the map.');
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const fixTs = new Date(pos.timestamp || Date.now()).toISOString();
-        const ageSec = Math.round((Date.now() - (pos.timestamp || Date.now())) / 1000);
-        setPhoneFix({ lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy, at: fixTs });
-        setPickedLat(pos.coords.latitude.toFixed(6));
-        setPickedLon(pos.coords.longitude.toFixed(6));
-        setPickedAcc(pos.coords.accuracy.toFixed(1));
+    setGpsBusy(true);
+    setGpsStatus('Sampling device GPS (collecting best recent fix)…');
+    const { promise, cancel } = acquireBestGpsFix({
+      targetAccuracyM: 10,
+      maxWaitMs: 12_000,
+      maxSamples: 8,
+      onProgress: (best, count) => {
+        const cls = classifyGpsAccuracy(best.accuracy_m);
+        setGpsStatus(`Sampling GPS (${count} fix${count === 1 ? '' : 'es'}) — best ±${best.accuracy_m.toFixed(1)} m [${cls.label}]…`);
+      },
+    });
+    gpsCancelRef.current = cancel;
+    promise
+      .then((best) => {
+        const cls = classifyGpsAccuracy(best.accuracy_m);
+        setPhoneFix({ lat: best.lat, lon: best.lon, acc: best.accuracy_m, at: best.iso });
+        setPickedLat(best.lat.toFixed(6));
+        setPickedLon(best.lon.toFixed(6));
+        setPickedAcc(best.accuracy_m.toFixed(1));
         setGpsStatus(
-          `Phone GPS fix acquired (±${pos.coords.accuracy.toFixed(1)} m${ageSec > 60 ? `, stale ${ageSec}s` : ''}). ` +
-          'Moving the site pin marks it manual without transferring GPS accuracy.',
+          `Phone GPS fix acquired: ±${best.accuracy_m.toFixed(1)} m [${cls.label}]${best.stale ? ` (stale ${best.age_s}s)` : ''}. ` +
+          'Moving the site pin marks it manual_adjusted_pin without transferring GPS accuracy.',
         );
-      },
-      (err) => {
+      })
+      .catch((err) => {
         setGpsStatus(null);
-        if (err.code === 1) {
+        const code = (err as GeolocationPositionError | undefined)?.code;
+        if (code === 1) {
           setGpsError('Location permission denied. Allow location access or click the map / enter coordinates manually.');
-        } else if (err.code === 2) {
+        } else if (code === 2) {
           setGpsError('Position unavailable (no GPS signal). Move to open sky or enter coordinates manually.');
-        } else {
+        } else if (code === 3) {
           setGpsError('Location request timed out. Retry or enter coordinates manually.');
+        } else {
+          setGpsError(err instanceof Error ? err.message : 'GPS capture failed.');
         }
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
-    );
+      })
+      .finally(() => {
+        gpsCancelRef.current = null;
+        setGpsBusy(false);
+      });
   };
 
   async function handleCreateCorridor(e: React.FormEvent) {
@@ -654,6 +691,10 @@ export function OverviewPage() {
               </p>
             </div>
             <div className="row-wrap">
+              <label className="row-wrap" style={{ fontSize: '0.82rem', cursor: 'pointer' }}>
+                <input type="checkbox" checked={showZones} onChange={(e) => setShowZones(e.target.checked)} />
+                <span>Zones</span>
+              </label>
               {activeProject.mode === 'FIELD' && (
                 <label className="row-wrap" style={{ fontSize: '0.82rem', cursor: 'pointer' }}>
                   <input type="checkbox" checked={showOsmTiles} onChange={(e) => setShowOsmTiles(e.target.checked)} />
@@ -674,6 +715,8 @@ export function OverviewPage() {
             lengthM={cor.length_m}
             activeSiteId={activeSite?.id ?? null}
             pickedCoords={pickedCoords}
+            phoneFixAccuracyM={phoneFix && pickedCoords && Math.abs(pickedCoords.lat - phoneFix.lat) <= 1e-6 && Math.abs(pickedCoords.lon - phoneFix.lon) <= 1e-6 ? phoneFix.acc : null}
+            showZones={showZones}
             showOsmTiles={activeProject.mode === 'FIELD' && showOsmTiles}
             onSelectSite={selectSite}
             onPickCoords={
@@ -758,7 +801,14 @@ export function OverviewPage() {
               <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>Capture real device GPS or enter coordinates manually. Never uses random coordinates.</p>
             </div>
             <div className="row-wrap">
-              <button type="button" className="button button--sage button--small" onClick={captureBrowserGps}>Use my location</button>
+              <button type="button" className="button button--sage button--small" disabled={gpsBusy} onClick={captureBrowserGps}>
+                {gpsBusy ? 'Sampling GPS…' : 'Use my location'}
+              </button>
+              {gpsBusy && (
+                <button type="button" className="button button--ghost button--small" onClick={() => gpsCancelRef.current?.()}>
+                  Cancel GPS
+                </button>
+              )}
               <button type="button" className="button button--secondary button--small" onClick={() => setShowOsmTiles(true)}>Choose on map</button>
               <button type="button" className="button button--secondary button--small" onClick={() => { setPickedLat(''); setPickedLon(''); setPickedAcc(''); setPhoneFix(null); setGpsStatus('Will save without coordinates (awaiting location confirmation).'); }}>Save without location</button>
             </div>

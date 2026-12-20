@@ -1,11 +1,16 @@
 {
   "manifest_version": 1,
-  "model_name": null,
-  "version": null,
-  "licence": "Review code and weights licence before adding local weights (e.g. AGPL-3.0 for Ultralytics YOLO; MIT for ByteTrack).",
-  "sha256": null,
-  "supported_classes": ["motorcycle", "car", "bus", "truck"],
+  "model_name": "yolo11n.pt",
+  "version": "YOLO11n-5599de6",
+  "licence": "AGPL-3.0",
+  "sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+  "supported_classes": [
+    "motorcycle",
+    "car",
+    "bus",
+    "truck"
+  ],
   "unsupported_classes_policy": "tractor and ambiguous detections stay 'unknown' unless locally validated",
   "plate_ocr": false,
-  "notes": "No detector weights are bundled or auto-downloaded. Place authorized local weights in models/ and fill sha256 to enable CPU pixel inference."
+  "notes": "Official Ultralytics YOLO11n COCO weights. Local CPU inference. Rural accuracy unverified."
 }
