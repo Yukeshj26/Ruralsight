@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Outlet, useLocation, useOutletContext } from 'react-router-dom';
+import { Outlet, useOutletContext } from 'react-router-dom';
 import {
   apiGet,
   checkHealth,
@@ -13,9 +13,9 @@ import {
   type HealthState,
 } from '../api/client';
 import type { Corridor, Project, ResultEnvelope, Site } from '../api/types';
-import { EvidenceDrawer } from '../components/EvidenceDrawer';
+import { BottomNav } from '../components/BottomNav';
 import { Header } from '../components/Header';
-import { Sidebar, type CapabilitiesState } from '../components/Sidebar';
+import { Sidebar } from '../components/Sidebar';
 import { listProjects } from '../features/projects/api';
 import { useI18n } from '../i18n';
 import { listQueuedInspections, type QueuedInspection, type QueueScope } from '../offline/db';
@@ -26,11 +26,17 @@ import {
   type OfflineReadiness,
 } from '../offline/snapshot';
 import { flushOfflineQueue, type SyncResult } from '../offline/sync';
+import type { CapabilitiesResponse } from '../api/types';
 import { ACTIVE_PROJECT_STORAGE_KEY, ACTIVE_SITE_STORAGE_KEY } from './navigation';
 
 export type ProjectsState =
   | { status: 'loading' }
   | { status: 'ready'; items: Project[] }
+  | { status: 'error' };
+
+export type CapabilitiesState =
+  | { status: 'loading' }
+  | { status: 'ready'; data: CapabilitiesResponse }
   | { status: 'error' };
 
 export interface AuthContextState {
@@ -58,11 +64,14 @@ export interface ShellContext {
   selectSite: (id: string) => void;
   reloadSites: () => void;
   pendingSyncCount: number;
+  syncError: string | null;
   refreshSyncQueue: () => Promise<void>;
   syncNow: () => Promise<SyncResult>;
   staleSelection: boolean;
   capabilities: CapabilitiesState;
   reloadCapabilities: () => void;
+  health: HealthState;
+  retryHealth: () => void;
   auth: AuthContextState;
   offlineReadiness: OfflineReadiness;
   offlineRestored: { savedAt: string; expiresAt: string } | null;
@@ -112,7 +121,6 @@ function pendingSiteToSite(q: QueuedInspection): Site {
 
 export function Shell() {
   const { t } = useI18n();
-  const location = useLocation();
   const [health, setHealth] = useState<HealthState>('checking');
   const [capabilities, setCapabilities] = useState<CapabilitiesState>({ status: 'loading' });
   const [projects, setProjects] = useState<ProjectsState>({ status: 'loading' });
@@ -122,12 +130,10 @@ export function Shell() {
   const [pendingSites, setPendingSites] = useState<Site[]>([]);
   const [activeSiteId, setActiveSiteId] = useState<string | null>(() => readStorage(ACTIVE_SITE_STORAGE_KEY));
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [staleSelection, setStaleSelection] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [offlineRestored, setOfflineRestored] = useState<{ savedAt: string; expiresAt: string } | null>(null);
-  const [noOfflineSnapshot, setNoOfflineSnapshot] = useState(false);
   const [swError, setSwError] = useState<string | null>(null);
   const [offlineReadiness, setOfflineReadiness] = useState<OfflineReadiness>({
     ready: false,
@@ -137,7 +143,6 @@ export function Shell() {
     reason: 'Checking offline readiness…',
   });
 
-  // Auth / pairing state (Stage D).
   const [authState, setAuthState] = useState<AuthMeResponse>({
     authenticated: false,
     require_auth: false,
@@ -236,38 +241,41 @@ export function Shell() {
     setProjects({ status: 'loading' });
     try {
       const items = await listProjects();
-      const visible =
+      // Keep FIELD projects as the production interface (existing DEMO rows remain untouched in DB).
+      const productionItems =
         authState.authenticated && authState.project_id
           ? items.filter((p) => p.id === authState.project_id)
-          : items;
-      setProjects({ status: 'ready', items: visible });
+          : items.filter((p) => p.mode === 'FIELD');
+      setProjects({ status: 'ready', items: productionItems });
       setOfflineRestored(null);
-      setNoOfflineSnapshot(false);
+
       if (authState.authenticated && authState.project_id) {
         setActiveId(authState.project_id);
         writeStorage(ACTIVE_PROJECT_STORAGE_KEY, authState.project_id);
-      } else if (!readStorage(ACTIVE_PROJECT_STORAGE_KEY) && visible.length > 0) {
-        const first = visible.find((p) => p.mode === 'DEMO') ?? visible[0];
-        if (first) {
+      } else {
+        const stored = readStorage(ACTIVE_PROJECT_STORAGE_KEY);
+        const stillValid = stored && productionItems.some((p) => p.id === stored);
+        if (!stillValid && productionItems.length > 0) {
+          const first = productionItems[0]!;
           setActiveId(first.id);
           writeStorage(ACTIVE_PROJECT_STORAGE_KEY, first.id);
+          if (stored && stored !== first.id && !items.some((p) => p.id === stored && p.mode === 'DEMO')) {
+            setStaleSelection(true);
+          }
         }
       }
     } catch {
-      // Restore compact snapshot ONLY for matching operator key & valid auth window.
       const snap = await loadOfflineSnapshot(operatorKey, readStorage(ACTIVE_PROJECT_STORAGE_KEY)).catch(() => null);
-      if (snap) {
+      if (snap && snap.project.mode === 'FIELD') {
         setProjects({ status: 'ready', items: [snap.project] });
         setActiveId(snap.project.id);
         setCorridors(snap.corridors);
         setServerSites(snap.sites);
         setActiveSiteId(snap.active_site_id ?? snap.sites[0]?.id ?? null);
         setOfflineRestored({ savedAt: snap.saved_at, expiresAt: snap.expires_at });
-        setNoOfflineSnapshot(false);
       } else {
         setProjects({ status: 'error' });
         setOfflineRestored(null);
-        setNoOfflineSnapshot(true);
       }
     }
   }, [authState.authenticated, authState.project_id, operatorKey]);
@@ -330,11 +338,15 @@ export function Shell() {
       return { synced: 0, failed: 0, conflicts: 0, authExpired: false, remaining: 0 };
     }
     setSyncing(true);
+    setSyncError(null);
     try {
       const res = await flushOfflineQueue(queueScope);
       setPendingSyncCount(res.remaining);
       if (res.authExpired) {
         setAuthState((prev) => ({ ...prev, authenticated: false, expired: true }));
+        setSyncError('Sign in again to sync pending items.');
+      } else if (res.failed > 0 || res.conflicts > 0) {
+        setSyncError(`${res.failed + res.conflicts} item(s) could not sync. Open Settings to review.`);
       }
       if (res.synced > 0) {
         void reloadSites(queueScope.projectId);
@@ -368,7 +380,7 @@ export function Shell() {
     const onSw = (ev: Event) => {
       const detail = (ev as CustomEvent<{ state: string; message?: string }>).detail;
       if (detail?.state === 'error') {
-        setSwError(detail.message ?? 'Offline shell failed to install.');
+        setSwError(detail.message ?? 'Offline cache failed to update.');
       } else if (detail?.state === 'ready') {
         setSwError(null);
         void checkOfflineReadiness(operatorKey, activeProject?.id ?? null).then(setOfflineReadiness);
@@ -376,7 +388,7 @@ export function Shell() {
     };
     window.addEventListener('rs2-sw-status', onSw);
     if (window.__rs2SwStatus?.state === 'error') {
-      setSwError(window.__rs2SwStatus.message ?? 'Offline shell failed to install.');
+      setSwError(window.__rs2SwStatus.message ?? 'Offline cache failed to update.');
     }
     return () => {
       offAuth();
@@ -420,7 +432,6 @@ export function Shell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Automatically attempt sync once when active project scope changes while server is reachable.
   const lastAutoSyncProjectRef = useRef<string | null>(null);
   useEffect(() => {
     if (!activeProject?.id || health !== 'ok') return;
@@ -440,7 +451,6 @@ export function Shell() {
     if (!projects.items.some((p) => p.id === activeId)) {
       setActiveId(null);
       writeStorage(ACTIVE_PROJECT_STORAGE_KEY, null);
-      setStaleSelection(true);
     }
   }, [projects, activeId, authState.authenticated, authState.project_id]);
 
@@ -452,22 +462,6 @@ export function Shell() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProject?.id, projects.status]);
-
-  useEffect(() => {
-    setMenuOpen(false);
-  }, [location.pathname]);
-
-  useEffect(() => {
-    if (!menuOpen && !evidenceOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMenuOpen(false);
-        setEvidenceOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [menuOpen, evidenceOpen]);
 
   const selectProject = useCallback(
     (id: string) => {
@@ -558,11 +552,14 @@ export function Shell() {
     selectSite,
     reloadSites: () => void reloadSites(),
     pendingSyncCount,
+    syncError,
     refreshSyncQueue: () => refreshSyncQueue(),
     syncNow,
     staleSelection,
     capabilities,
     reloadCapabilities: () => void reloadCapabilities(),
+    health,
+    retryHealth: () => void runHealthCheck(),
     auth: {
       operatorKey,
       authenticated: authState.authenticated,
@@ -584,58 +581,32 @@ export function Shell() {
       <a className="skip-link" href="#main-content" onClick={() => mainRef.current?.focus()}>
         {t('skip')}
       </a>
-      <Sidebar capabilities={capabilities} open={menuOpen} onNavigate={() => setMenuOpen(false)} />
-      {menuOpen && (
-        <div className="backdrop" aria-hidden="true" onClick={() => setMenuOpen(false)} />
-      )}
+      <Sidebar />
       <div className="app__body">
         <Header
           activeProject={activeProject}
-          sites={sites}
-          activeSiteId={activeSite?.id ?? null}
-          onSelectSite={selectSite}
-          health={health}
-          onRetryHealth={() => void runHealthCheck()}
           pendingSyncCount={pendingSyncCount}
           syncing={syncing}
           onSyncNow={() => void syncNow()}
-          offlineReady={offlineReadiness.ready}
-          offlineReason={offlineReadiness.reason}
-          authRole={authState.authenticated ? (authState.role ?? 'field_officer') : null}
-          onLogout={authState.authenticated ? () => void handleLogout() : undefined}
-          menuOpen={menuOpen}
-          onToggleMenu={() => setMenuOpen((o) => !o)}
-          evidenceOpen={evidenceOpen}
-          onToggleEvidence={() => setEvidenceOpen((o) => !o)}
         />
-        {activeProject?.mode === 'DEMO' && (
-          <div className="synthetic-banner" role="note">
-            <span>●</span>
-            <span>{t('demo.banner')}</span>
-          </div>
-        )}
+
         {swError && (
-          <div className="notice notice--error" role="alert" style={{ margin: '0.5rem 1rem 0' }}>
+          <div className="notice notice--error shell-banner" role="alert">
             {swError}
           </div>
         )}
         {offlineRestored && (
-          <div className="notice notice--warning" role="status" style={{ margin: '0.5rem 1rem 0' }}>
-            Offline snapshot restored (saved {new Date(offlineRestored.savedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST). Pending items stay queued locally until reconnection.
-          </div>
-        )}
-        {noOfflineSnapshot && !offlineRestored && (
-          <div className="notice notice--warning" role="status" style={{ margin: '0.5rem 1rem 0' }}>
-            No offline project snapshot prepared yet for this device. Connect once online to prepare your FIELD project before going offline.
+          <div className="notice notice--warning shell-banner" role="status">
+            Working offline — changes are saved on this device and sync when connected.
           </div>
         )}
         {(authRequiredGate || authState.expired) && (
-          <div className="card card--sand" style={{ margin: '0.75rem 1rem 0' }} role="region" aria-label="Device pairing">
+          <div className="card card--sand shell-banner" role="region" aria-label="Device pairing">
             <h2 className="card__title" style={{ marginBottom: '0.25rem' }}>
-              {authState.expired ? 'Session expired — re-pair to resume syncing' : 'Pair this device to access the field project'}
+              {authState.expired ? 'Session expired' : 'Pair this device'}
             </h2>
-            <p className="muted" style={{ fontSize: '0.84rem', marginTop: 0 }}>
-              Unsent offline records stay safely stored on this device. Enter the single-use pairing code issued from the laptop console.
+            <p className="muted" style={{ fontSize: '0.86rem', marginTop: 0 }}>
+              Saved offline work stays on this device. Enter your pairing code to continue.
             </p>
             {pairError && <div className="notice notice--error">{pairError}</div>}
             <form className="row-wrap" onSubmit={handlePairSubmit}>
@@ -655,18 +626,11 @@ export function Shell() {
             </form>
           </div>
         )}
-        <div className="workspace-row">
-          <main id="main-content" className="main" tabIndex={-1} ref={mainRef}>
-            <Outlet context={context} />
-          </main>
-          <EvidenceDrawer
-            projectId={activeProject?.id ?? null}
-            sites={sites}
-            activeSiteId={activeSite?.id ?? null}
-            open={evidenceOpen}
-            onClose={() => setEvidenceOpen(false)}
-          />
-        </div>
+
+        <main id="main-content" className="main" tabIndex={-1} ref={mainRef}>
+          <Outlet context={context} />
+        </main>
+        <BottomNav />
       </div>
     </div>
   );

@@ -35,6 +35,7 @@ class Settings:
     port: int = DEFAULT_PORT
     log_level: str = "INFO"
     display_timezone: str = DISPLAY_TIMEZONE
+    enable_demo_seed: bool = False
     enable_demo_checks: bool = True
     require_auth: bool = False
     media_retention_days: int = 30
@@ -148,6 +149,7 @@ def load_settings(
     if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
         log_level = "INFO"
 
+    enable_demo_seed = _parse_bool(merged.get("RURAL_SIGHT_ENABLE_DEMO_SEED"), default=False)
     enable_demo_checks = _parse_bool(merged.get("RURAL_SIGHT_ENABLE_DEMO_CHECKS"), default=True)
     require_auth = _parse_bool(
         merged.get("RURAL_SIGHT_REQUIRE_AUTH"),
@@ -168,6 +170,7 @@ def load_settings(
         host=host,
         port=port,
         log_level=log_level,
+        enable_demo_seed=enable_demo_seed,
         enable_demo_checks=enable_demo_checks,
         require_auth=require_auth,
         vision_python=vision_python,

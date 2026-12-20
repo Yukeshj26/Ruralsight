@@ -25,6 +25,8 @@ if ($Build -or -not (Test-Path -LiteralPath $distIndex)) {
     }
 }
 
+$env:RURAL_SIGHT_ENABLE_DEMO_SEED = '1'
+$env:RURAL_SIGHT_ENABLE_DEMO_CHECKS = '1'
 $port = Get-ApiPort
 Write-Step "Starting RURAL-SIGHT 2.0 at http://127.0.0.1:$port"
 Write-Host 'Loopback only. Press Ctrl+C to stop.'

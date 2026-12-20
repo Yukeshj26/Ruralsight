@@ -1,92 +1,70 @@
-import { screen, within } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { Project } from '../src/api/types';
-import { DEMO_PROJECT, json, mockApi, renderApp } from './helpers';
+import { DEMO_PROJECT, FIELD_PROJECT, json, mockApi, renderApp } from './helpers';
 
-const header = () => screen.getByRole('banner');
-
-describe('Projects', () => {
-  it('auto-selects DEMO project on first visit when none is stored and shows DEMO badge', async () => {
-    mockApi();
-    renderApp('/projects');
-    expect(await within(header()).findByText('Rural India Demo')).toBeInTheDocument();
-    expect(within(header()).getByText('DEMO')).toBeInTheDocument();
+describe('Settings & Projects', () => {
+  it('shows clean empty state when no FIELD projects exist (hiding DEMO rows)', async () => {
+    mockApi({ 'GET /api/v1/projects': () => json([DEMO_PROJECT]) });
+    renderApp('/settings');
+    expect(await screen.findByText('No projects available')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /DEMO/i })).toBeNull();
   });
 
-  it('recovers from a stale stored selection', async () => {
-    window.localStorage.setItem('ruralsight.activeProjectId', 'deleted-project');
-    mockApi();
-    renderApp('/projects');
-    expect(await screen.findByText(/previously selected project is no longer available/i)).toBeInTheDocument();
-  });
-
-  it('shows an empty state when there are no projects', async () => {
-    mockApi({ 'GET /api/v1/projects': () => json([]) });
-    renderApp('/projects');
-    expect(await screen.findByText('No projects yet')).toBeInTheDocument();
-  });
-
-  it('validates the form before sending anything', async () => {
+  it('validates project name before sending a POST request', async () => {
     const api = mockApi();
-    renderApp('/projects');
+    renderApp('/settings');
     await userEvent.click(await screen.findByRole('button', { name: 'Create project' }));
     expect(screen.getByText('Enter a project name.')).toBeInTheDocument();
-    expect(screen.getByText('Choose a mode.')).toBeInTheDocument();
     const postCalls = api.fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
     expect(postCalls).toHaveLength(0);
   });
 
-  it('creates a FIELD project, selects it and displays FIELD badge', async () => {
+  it('creates a FIELD project without showing a DEMO mode selector', async () => {
+    let sentBody: Record<string, unknown> | null = null;
     const created: Project = {
       id: 'field000000000000000000000000002',
-      name: 'Salem Pilot',
+      name: 'Thanjavur Pilot',
       mode: 'FIELD',
       created_at: '2026-12-19T08:00:00+00:00',
     };
-    mockApi({ 'POST /api/v1/projects': () => json(created, 201) });
-    renderApp('/projects');
-    await userEvent.type(await screen.findByLabelText('Project name'), 'Salem Pilot');
-    await userEvent.click(screen.getByRole('radio', { name: /FIELD/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Create project' }));
-    expect(await screen.findByText(/Salem Pilot.*created and selected/i)).toBeInTheDocument();
-    expect(within(header()).getByText('FIELD')).toBeInTheDocument();
-  });
-
-  it('shows server validation errors (422) next to the field', async () => {
     mockApi({
-      'POST /api/v1/projects': () =>
-        json({ error: { code: 'validation_error', message: 'Invalid', details: [{ field: 'name', message: 'Control characters rejected' }] } }, 422),
+      'POST /api/v1/projects': (init) => {
+        sentBody = JSON.parse(String(init?.body ?? '{}'));
+        return json(created, 201);
+      },
     });
-    renderApp('/projects');
-    await userEvent.type(await screen.findByLabelText('Project name'), 'Bad Name');
-    await userEvent.click(screen.getByRole('radio', { name: /DEMO/ }));
+    renderApp('/settings');
+    expect(await screen.findByLabelText('Project name')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /DEMO/i })).toBeNull();
+    await userEvent.type(screen.getByLabelText('Project name'), 'Thanjavur Pilot');
     await userEvent.click(screen.getByRole('button', { name: 'Create project' }));
-    expect(await screen.findByText('Control characters rejected')).toBeInTheDocument();
+    expect(await screen.findByText(/Thanjavur Pilot.*created/i)).toBeInTheDocument();
+    expect(sentBody).toEqual({ name: 'Thanjavur Pilot', mode: 'FIELD' });
   });
 
-  it('reports unreachable error when creating offline, preserving input', async () => {
-    mockApi({ 'POST /api/v1/projects': () => Promise.reject(new TypeError('offline')) });
-    renderApp('/projects');
-    const nameInput = await screen.findByLabelText('Project name');
-    await userEvent.type(nameInput, 'Unsaved Road');
-    await userEvent.click(screen.getByRole('radio', { name: /FIELD/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Create project' }));
-    expect(await screen.findByText(/local server is not reachable/i)).toBeInTheDocument();
-    expect(nameInput).toHaveValue('Unsaved Road');
-  });
-
-  it('allows switching between DEMO and FIELD projects', async () => {
-    const field: Project = {
+  it('allows switching between FIELD projects', async () => {
+    const second: Project = {
       id: 'field000000000000000000000000003',
       name: 'Thanjavur Road',
       mode: 'FIELD',
       created_at: '2026-12-19T09:00:00+00:00',
     };
-    mockApi({ 'GET /api/v1/projects': () => json([DEMO_PROJECT, field]) });
-    renderApp('/projects');
+    mockApi({ 'GET /api/v1/projects': () => json([FIELD_PROJECT, DEMO_PROJECT, second]) });
+    renderApp('/settings');
     await userEvent.click(await screen.findByRole('button', { name: 'Select: Thanjavur Road' }));
-    expect(within(header()).getByText('FIELD')).toBeInTheDocument();
-    expect(window.localStorage.getItem('ruralsight.activeProjectId')).toBe(field.id);
+    expect(window.localStorage.getItem('ruralsight.activeProjectId')).toBe(second.id);
+    expect(screen.queryByText('Rural India Demo')).toBeNull();
+  });
+
+  it('reports server error when offline while preserving typed name', async () => {
+    mockApi({ 'POST /api/v1/projects': () => Promise.reject(new TypeError('offline')) });
+    renderApp('/settings');
+    const nameInput = await screen.findByLabelText('Project name');
+    await userEvent.type(nameInput, 'Unsaved Road');
+    await userEvent.click(screen.getByRole('button', { name: 'Create project' }));
+    expect(await screen.findByText(/Unable to reach the server/i)).toBeInTheDocument();
+    expect(nameInput).toHaveValue('Unsaved Road');
   });
 });

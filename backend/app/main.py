@@ -29,6 +29,10 @@ logger = logging.getLogger("app.main")
 # Client-side routes that the production server answers with index.html.
 FRONTEND_ROUTES = {
     "",
+    "map",
+    "inspect",
+    "analysis",
+    "settings",
     "projects",
     "village-map",
     "junction-visibility",
@@ -195,8 +199,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             run_migrations(settings)
             with database.session_scope() as session:
                 app.state.interrupted_jobs_recovered = recover_interrupted_jobs(session)
-                demo = ensure_demo_workspace(session)
-                seed_demo_data(session, demo, settings.fixtures_dir)
+                if settings.enable_demo_seed:
+                    demo = ensure_demo_workspace(session)
+                    seed_demo_data(session, demo, settings.fixtures_dir)
             app.state.startup_error = None
         except Exception as exc:  # keep serving so /health can report 503
             logger.exception("Startup database initialisation failed")

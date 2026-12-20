@@ -1,7 +1,6 @@
 import { useShell } from '../../app/Shell';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
-import { StatusBadge } from '../../components/StatusBadge';
 import { formatDateTime, useI18n } from '../../i18n';
 
 export function ProjectPicker() {
@@ -39,18 +38,15 @@ export function ProjectPicker() {
               <li key={project.id} className={`project-list__item${isActive ? ' project-list__item--active' : ''}`}>
                 <div className="project-list__info">
                   <span className="project-list__name">{project.name}</span>
-                  <span className="project-list__meta">
-                    <StatusBadge tone={project.mode === 'DEMO' ? 'demo' : 'field'}>
-                      {t(`mode.${project.mode}`)}
-                    </StatusBadge>
-                    <time dateTime={project.created_at} className="muted">
+                  <span className="project-list__meta muted">
+                    <time dateTime={project.created_at}>
                       {formatDateTime(project.created_at, lang)}
                     </time>
                   </span>
                 </div>
                 <button
                   type="button"
-                  className={`button ${isActive ? 'button--selected' : 'button--secondary'}`}
+                  className={`button button--small ${isActive ? 'button--selected' : 'button--secondary'}`}
                   aria-pressed={isActive}
                   aria-label={`${isActive ? t('projects.selected') : t('projects.select')}: ${project.name}`}
                   onClick={() => selectProject(project.id)}

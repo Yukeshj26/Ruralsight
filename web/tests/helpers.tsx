@@ -5,6 +5,13 @@ import App from '../src/app/App';
 import { routes } from '../src/app/router';
 import type { Project } from '../src/api/types';
 
+export const FIELD_PROJECT: Project = {
+  id: 'field000000000000000000000000001',
+  name: 'Salem Pilot',
+  mode: 'FIELD',
+  created_at: '2026-12-19T06:30:00+00:00',
+};
+
 export const DEMO_PROJECT: Project = {
   id: 'demo0000000000000000000000000001',
   name: 'Rural India Demo',
@@ -16,7 +23,7 @@ export const CAPABILITIES = {
   foundation: { available: true, status: 'foundation', version: '2.0.0-foundation' },
   modules: [
     'geography', 'visibility', 'audits', 'video', 'fleet', 'planning', 'evaluation', 'reports',
-  ].map((key, i) => ({ key, label: key, stage: i + 1, available: false, reason: 'Not implemented' })),
+  ].map((key, i) => ({ key, label: key, stage: i + 1, available: true, reason: '' })),
 };
 
 export const json = (body: unknown, status = 200) =>
@@ -26,7 +33,7 @@ type Handler = (init?: RequestInit) => Response | Promise<Response>;
 
 /** Install a fetch mock keyed by "METHOD /path". Unknown routes reject like a dead server. */
 export function mockApi(overrides: Record<string, Handler> = {}) {
-  const projects: Project[] = [DEMO_PROJECT];
+  const projects: Project[] = [FIELD_PROJECT];
   const handlers: Record<string, Handler> = {
     'GET /api/v1/health': () =>
       json({ status: 'ok', database: 'ok', version: 'x', checked_at: '2026-12-19T06:30:00+00:00' }),

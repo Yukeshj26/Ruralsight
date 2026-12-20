@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ApiError, apiDelete, apiGet, apiPost, apiUpload } from '../../api/client';
-import { useShell } from '../../app/Shell';
 import type { ResultEnvelope } from '../../api/types';
+import { useShell } from '../../app/Shell';
+import { EmptyState } from '../../components/EmptyState';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useI18n } from '../../i18n';
 import {
@@ -64,6 +66,16 @@ interface UploadedMedia {
   warning: string;
 }
 
+const ISSUES: { key: string; category: string; en: string; ta: string; checklistKey: string }[] = [
+  { key: 'visibility', category: 'visibility', en: 'Poor visibility', ta: 'குறைந்த பார்வை', checklistKey: 'visibility' },
+  { key: 'road_surface', category: 'road_surface', en: 'Damaged road', ta: 'சேதமடைந்த சாலை', checklistKey: 'drainage_shoulder' },
+  { key: 'signage', category: 'signage', en: 'Missing sign', ta: 'பலகை இல்லை', checklistKey: 'signs' },
+  { key: 'crossing', category: 'walking_access', en: 'Unsafe crossing', ta: 'ஆபத்தான கடப்பு', checklistKey: 'crossing_access' },
+  { key: 'obstruction', category: 'visibility', en: 'Roadside obstruction', ta: 'சாலையோர தடை', checklistKey: 'vegetation' },
+  { key: 'lighting', category: 'lighting', en: 'Poor lighting', ta: 'குறைந்த வெளிச்சம்', checklistKey: 'lighting' },
+  { key: 'other', category: 'other', en: 'Other', ta: 'மற்றவை', checklistKey: 'temporary_parking' },
+];
+
 const NEXT_STATES: Record<string, string[]> = {
   reported: ['confirmed', 'rejected'],
   confirmed: ['proposed', 'rejected', 'reopened'],
@@ -77,10 +89,10 @@ const NEXT_STATES: Record<string, string[]> = {
 
 const CHECKLIST_ITEMS: { key: string; en: string; ta: string }[] = [
   { key: 'visibility', en: 'Visibility / sight obstruction', ta: 'பார்வைத் தடைகள்' },
-  { key: 'signs', en: 'Signage assessment', ta: 'எச்சரிக்கை பலகைகள்' },
-  { key: 'crossing_access', en: 'Pedestrian safety / crossing', ta: 'பாதசாரி பாதுகாப்பு / கடப்பு' },
-  { key: 'walking_space', en: 'Walking space / footpath', ta: 'நடைபாதை' },
-  { key: 'drainage_shoulder', en: 'Road & shoulder condition', ta: 'சாலை / தோள்பட்டை நிலை' },
+  { key: 'signs', en: 'Signage', ta: 'எச்சரிக்கை பலகைகள்' },
+  { key: 'crossing_access', en: 'Pedestrian crossing', ta: 'பாதசாரி கடப்பு' },
+  { key: 'walking_space', en: 'Footpath / walking space', ta: 'நடைபாதை' },
+  { key: 'drainage_shoulder', en: 'Road & shoulder condition', ta: 'சாலை / தோள்பட்டை' },
   { key: 'vegetation', en: 'Vegetation clearance', ta: 'செடி கொடி மறைப்பு' },
   { key: 'lane_markings', en: 'Lane & edge markings', ta: 'பாதை குறியீடுகள்' },
   { key: 'lighting', en: 'Street lighting', ta: 'தெரு விளக்கு' },
@@ -96,15 +108,20 @@ function defaultChecklist(): Record<string, string> {
 }
 
 export function AuditsPage() {
-  const { lang } = useI18n();
-  const { activeProject, sites, activeSite, refreshSyncQueue, syncNow, auth } = useShell();
+  const { lang, t } = useI18n();
+  const { activeProject, sites, activeSite, selectSite, refreshSyncQueue, syncNow, auth } = useShell();
+
+  const [step, setStep] = useState(1);
+  const [savedBanner, setSavedBanner] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
   const [findings, setFindings] = useState<Finding[]>([]);
   const [audits, setAudits] = useState<AuditRow[]>([]);
   const [queueItems, setQueueItems] = useState<QueuedInspection[]>([]);
   const [historyFinding, setHistoryFinding] = useState<{ id: string; subject: string; rows: HistoryEntry[] } | null>(null);
 
+  const [selectedIssue, setSelectedIssue] = useState(ISSUES[0]!);
   const [subject, setSubject] = useState('');
-  const [category, setCategory] = useState('visibility');
   const [direction, setDirection] = useState('inbound');
   const [conditions, setConditions] = useState('day');
   const [obsPoint, setObsPoint] = useState('');
@@ -117,6 +134,7 @@ export function AuditsPage() {
   const [gpsAcc, setGpsAcc] = useState('');
   const [gpsMsg, setGpsMsg] = useState<string | null>(null);
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
 
   const [packetJson, setPacketJson] = useState('');
   const [queuePreview, setQueuePreview] = useState<QueueImportPreview | null>(null);
@@ -128,6 +146,25 @@ export function AuditsPage() {
   useEffect(() => {
     if (auth.role) setRole(auth.role);
   }, [auth.role]);
+
+  useEffect(() => {
+    if (!pendingPhoto) {
+      setPhotoPreviewUrl(null);
+      return;
+    }
+    let url: string | null = null;
+    try {
+      if (typeof URL.createObjectURL === 'function') {
+        url = URL.createObjectURL(pendingPhoto);
+        setPhotoPreviewUrl(url);
+      }
+    } catch {
+      setPhotoPreviewUrl(null);
+    }
+    return () => {
+      if (url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+    };
+  }, [pendingPhoto]);
 
   const load = useCallback(async () => {
     if (!activeProject) return;
@@ -142,7 +179,7 @@ export function AuditsPage() {
         setAudits([]);
       }
     } catch {
-      /* offline: keep cached UI state */
+      /* offline */
     }
     try {
       const items = await listQueuedInspections({
@@ -163,28 +200,32 @@ export function AuditsPage() {
   const captureGps = () => {
     setGpsMsg(null);
     if (typeof window !== 'undefined' && !window.isSecureContext) {
-      setGpsMsg('GPS requires HTTPS or http://127.0.0.1. Enter coordinates manually.');
+      setGpsMsg('GPS requires HTTPS or http://127.0.0.1.');
       return;
     }
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsMsg('Geolocation unavailable on this device. Enter coordinates manually.');
+      setGpsMsg('Location unavailable on this device.');
       return;
     }
-    setGpsMsg('Requesting GPS fix…');
+    setGpsMsg('Finding location…');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLat(pos.coords.latitude.toFixed(6));
         setLon(pos.coords.longitude.toFixed(6));
         setGpsAcc(pos.coords.accuracy.toFixed(1));
-        setGpsMsg(`GPS captured (±${pos.coords.accuracy.toFixed(1)} m).`);
+        setGpsMsg(
+          pos.coords.accuracy > 20
+            ? `Location accuracy is low (±${pos.coords.accuracy.toFixed(0)} m).`
+            : `Location captured (±${pos.coords.accuracy.toFixed(0)} m).`,
+        );
       },
       (e) => {
         setGpsMsg(
           e.code === 1
-            ? 'GPS permission denied. Allow location access or enter coordinates manually.'
+            ? 'Location permission denied.'
             : e.code === 2
-              ? 'GPS position unavailable. Move outdoors or enter manually.'
-              : 'GPS timed out. Retry or enter manually.',
+              ? 'Position unavailable. Move outdoors or continue without GPS.'
+              : 'Location timed out. Retry or continue without GPS.',
         );
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
@@ -196,7 +237,6 @@ export function AuditsPage() {
     setNotes('');
     setObservedAt(new Date().toISOString());
     setChecklist(defaultChecklist());
-    // Clear selected photo immediately so it can NEVER attach to the next audit.
     setPendingPhoto(null);
   };
 
@@ -208,7 +248,7 @@ export function AuditsPage() {
   ) => {
     if (!activeProject || !activeSite) return;
     if (!isDurableStorageAvailable()) {
-      throw new Error('Durable IndexedDB storage is unavailable on this browser. Record was NOT saved to disk.');
+      throw new Error('Offline storage is unavailable on this browser.');
     }
     const nowIso = new Date().toISOString();
     const bundle: QueuedInspection[] = [];
@@ -269,19 +309,27 @@ export function AuditsPage() {
     await refreshSyncQueue();
   };
 
-  const submitAudit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitAudit = async () => {
     if (!activeProject || !activeSite) return;
-    setMsg(null); setErr(null);
+    setMsg(null);
+    setErr(null);
 
-    const requestId = generateRequestId('aud');
-    const photoToSave = pendingPhoto;
     const hasLat = lat.trim() !== '';
     const hasLon = lon.trim() !== '';
     if (hasLat !== hasLon) {
       setErr('Provide both latitude and longitude together.');
       return;
     }
+
+    setSaving(true);
+    const requestId = generateRequestId('aud');
+    const photoToSave = pendingPhoto;
+    const summary = subject.trim() || (lang === 'ta' ? selectedIssue.ta : selectedIssue.en);
+    const mergedChecklist = {
+      ...checklist,
+      [selectedIssue.checklistKey]:
+        checklist[selectedIssue.checklistKey] === 'not_assessed' ? 'defective' : checklist[selectedIssue.checklistKey]!,
+    };
 
     const payload: Record<string, unknown> = {
       direction,
@@ -290,42 +338,33 @@ export function AuditsPage() {
       observation_point: obsPoint.trim() || 'Safe off-carriageway point',
       conditions,
       people_exposed: activeSite.users,
-      checklist,
+      checklist: mergedChecklist,
       night_visibility: conditions === 'day' || conditions === 'rain_day' ? 'unknown' : 'not_assessed',
       lat: hasLat ? Number(lat) : null,
       lon: hasLon ? Number(lon) : null,
       gps_accuracy_m: gpsAcc.trim() !== '' ? Number(gpsAcc) : null,
       location_source: hasLat ? 'device_gps_or_manual' : null,
-      category,
+      category: selectedIssue.category,
       notes,
       origin: activeProject.mode === 'FIELD' ? 'measured' : 'simulated',
       source: 'mobile field inspection form',
-      create_finding_subject: subject.trim() || undefined,
+      create_finding_subject: summary,
     };
 
-    // If the active site itself only exists in the offline queue, queue atomically without a doomed network call.
-    if (activeSite.id.startsWith('site_off_')) {
-      try {
+    try {
+      if (activeSite.id.startsWith('site_off_')) {
         await enqueueAuditAndOptionalPhoto(requestId, payload, photoToSave);
         resetFormAfterSave();
-        setMsg(
-          `Saved inspection${photoToSave ? ' + photo Blob' : ''} offline linked to pending site ${activeSite.code}. ` +
-          'Will sync in order (site → audit → photo) once connected.',
-        );
+        setSavedBanner('Saved offline. Will sync automatically when connected.');
         void load();
-      } catch (dbErr) {
-        setErr(dbErr instanceof Error ? dbErr.message : 'Offline save failed — nothing lost from form.');
+        return;
       }
-      return;
-    }
 
-    try {
       const res = await apiPost<{ audit: AuditRow }>(
         `/projects/${activeProject.id}/sites/${activeSite.id}/audits`,
         payload,
         { requestId },
       );
-      let photoOutcomeMsg = '';
       if (photoToSave && res.audit?.id) {
         const mediaReqId = generateRequestId('med');
         try {
@@ -338,18 +377,19 @@ export function AuditsPage() {
             { requestId: mediaReqId },
           );
           setUploadedMedia((prev) => [mRes, ...prev]);
-          photoOutcomeMsg = ' Photo validated, EXIF stripped, and saved as redacted preview.';
-        } catch (photoErr) {
-          // Keep photo pending separately without losing the already-saved audit!
+        } catch {
           await enqueueAuditAndOptionalPhoto(requestId, payload, photoToSave, res.audit.id);
-          photoOutcomeMsg = ` Photo upload failed (${photoErr instanceof Error ? photoErr.message : 'error'}) — photo kept safely in pending queue.`;
+          resetFormAfterSave();
+          setSavedBanner('Inspection saved. Photo queued offline for retry.');
+          void load();
+          return;
         }
       }
       resetFormAfterSave();
-      setMsg(
-        (conditions === 'day' || conditions === 'rain_day'
-          ? 'Inspection saved to database. Night visibility remains "unknown" for daylight visits.'
-          : 'Inspection saved to database.') + photoOutcomeMsg,
+      setSavedBanner(
+        conditions === 'day' || conditions === 'rain_day'
+          ? 'Saved successfully. Night visibility remains unknown for daytime visits.'
+          : 'Saved successfully.',
       );
       void load();
     } catch (error) {
@@ -357,27 +397,24 @@ export function AuditsPage() {
         try {
           await enqueueAuditAndOptionalPhoto(requestId, payload, photoToSave);
           resetFormAfterSave();
-          setMsg(
-            `Server unreachable — saved inspection${photoToSave ? ' and photo Blob atomically' : ''} in IndexedDB (ID ${requestId.slice(0, 12)}). ` +
-            'Will auto-sync on reconnection without duplicates.',
-          );
+          setSavedBanner('Saved offline. Will sync automatically when connected.');
           void load();
         } catch (dbErr) {
-          setErr(dbErr instanceof Error ? dbErr.message : 'Offline storage write failed.');
+          setErr(dbErr instanceof Error ? dbErr.message : 'Could not save offline.');
         }
       } else {
-        setErr(error instanceof Error ? error.message : 'Failed to save inspection.');
+        setErr(error instanceof Error ? error.message : 'Could not save inspection.');
       }
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleSyncQueue = async () => {
-    setMsg(null); setErr(null);
+    setMsg(null);
+    setErr(null);
     const res = await syncNow();
-    setMsg(
-      `Sync complete: ${res.synced} uploaded, ${res.failed} failed, ${res.conflicts} needs review, ${res.remaining} remaining.` +
-      (res.authExpired ? ' Session expired — re-pair to continue.' : ''),
-    );
+    setMsg(res.remaining === 0 ? 'All pending items synced.' : `${res.synced} synced, ${res.remaining} remaining.`);
     void load();
   };
 
@@ -393,7 +430,7 @@ export function AuditsPage() {
     try {
       await apiDelete(`/projects/${activeProject.id}/media/${mediaId}`);
       setUploadedMedia((prev) => prev.filter((m) => m.id !== mediaId));
-      setMsg('Media deleted from local storage.');
+      setMsg('Photo deleted.');
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Delete failed.');
     }
@@ -401,21 +438,25 @@ export function AuditsPage() {
 
   const importPacketOrQueue = async () => {
     if (!activeProject || !packetJson.trim()) return;
-    setMsg(null); setErr(null); setQueuePreview(null);
+    setMsg(null);
+    setErr(null);
+    setQueuePreview(null);
     try {
       const parsed = JSON.parse(packetJson) as Record<string, unknown>;
       if (parsed.schema_version === 'rs2-offline-queue-1') {
         const known = new Set<string>();
-        for (const s of sites) { known.add(s.id); known.add(s.code); }
-        const prev = await previewQueueImport(parsed, activeProject.id, known);
-        setQueuePreview(prev);
+        for (const s of sites) {
+          known.add(s.id);
+          known.add(s.code);
+        }
+        setQueuePreview(await previewQueueImport(parsed, activeProject.id, known));
         return;
       }
       const res = await apiPost<{ idempotent_replay: boolean; survey_id: string }>(
         `/projects/${activeProject.id}/audits/packets/commit`,
         { packet: parsed },
       );
-      setMsg(res.idempotent_replay ? `Packet ${res.survey_id} already imported (no duplicate).` : `Imported offline packet ${res.survey_id}.`);
+      setMsg(res.idempotent_replay ? 'Already imported.' : 'Imported inspection packet.');
       setPacketJson('');
       void load();
     } catch (error) {
@@ -427,10 +468,7 @@ export function AuditsPage() {
     if (!activeProject || !queuePreview) return;
     const res = await commitQueueImport(queuePreview, auth.operatorKey, activeProject.mode);
     await refreshSyncQueue();
-    setMsg(
-      `Queued ${res.queued} item(s) for sync (${res.skippedDuplicates} duplicate(s) skipped).` +
-      (res.mediaExcluded > 0 ? ` ${res.mediaExcluded} media item(s) must be transferred separately (Blobs excluded from JSON).` : ''),
-    );
+    setMsg(`Queued ${res.queued} item(s).`);
     setQueuePreview(null);
     setPacketJson('');
     void load();
@@ -438,7 +476,8 @@ export function AuditsPage() {
 
   const reviewFinding = async (f: Finding, toState: string) => {
     if (!activeProject) return;
-    setMsg(null); setErr(null);
+    setMsg(null);
+    setErr(null);
     try {
       await apiPost(`/projects/${activeProject.id}/findings/${f.id}/review`, {
         to_state: toState,
@@ -446,11 +485,11 @@ export function AuditsPage() {
         reason: actionReason || (toState === 'rejected' || toState === 'reopened' ? '' : `Moved to ${toState}`),
         expected_revision: f.revision,
       });
-      setMsg(`Finding moved to "${toState}".`);
+      setMsg(`Updated to ${toState}.`);
       setActionReason('');
       void load();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : 'Review update failed.');
+      setErr(error instanceof Error ? error.message : 'Update failed.');
     }
   };
 
@@ -460,150 +499,130 @@ export function AuditsPage() {
       const res = await apiGet<ResultEnvelope<HistoryEntry[]>>(`/projects/${activeProject.id}/findings/${f.id}/history`);
       setHistoryFinding({ id: f.id, subject: f.subject, rows: res.data });
     } catch {
-      setErr('Could not load finding history.');
+      setErr('Could not load history.');
     }
   };
 
-  const pendingCount = queueItems.filter((q) => q.status === 'pending' || q.status === 'syncing' || q.status === 'failed').length;
-  const reviewCount = queueItems.filter((q) => q.status === 'needs_review').length;
+  if (!activeProject) {
+    return (
+      <div className="page page--narrow">
+        <h1 className="page__title">{t('nav.inspect')}</h1>
+        <EmptyState
+          title="No projects available"
+          body="Create a project to record inspections."
+          action={<Link className="button button--primary" to="/settings">Create a project</Link>}
+        />
+      </div>
+    );
+  }
+
+  if (savedBanner) {
+    return (
+      <div className="page page--narrow stack">
+        <section className="card" style={{ textAlign: 'center', padding: '2.5rem 1.5rem' }}>
+          <h1 className="page__title" style={{ marginBottom: '0.5rem' }}>
+            {lang === 'ta' ? 'பதிவு சேமிக்கப்பட்டது' : 'Inspection saved'}
+          </h1>
+          <p className="muted">{savedBanner}</p>
+          <div className="row-wrap" style={{ justifyContent: 'center', marginTop: '1.25rem' }}>
+            <button
+              type="button"
+              className="button button--primary"
+              onClick={() => {
+                setSavedBanner(null);
+                setStep(1);
+              }}
+            >
+              {lang === 'ta' ? 'புதிய ஆய்வு' : 'New inspection'}
+            </button>
+            <Link className="button button--secondary" to="/">
+              {t('nav.home')}
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  const STEP_LABELS = lang === 'ta'
+    ? ['இடம்', 'புகைப்படம்', 'பிரச்சினை', 'குறிப்புகள்', 'சேமி']
+    : ['Location', 'Photo', 'Issue', 'Observations', 'Review'];
 
   return (
-    <div className="page">
-      <h1 className="page__title">
-        Field <span className="title-accent">inspections</span>
-      </h1>
-      <p className="page__lead">
-        {lang === 'ta'
-          ? 'பாதுகாப்பான இடத்தில் இருந்தே கள ஆய்வுப் படிவத்தை நிரப்பவும். பகல் நேர ஆய்வில் இரவுப் பார்வை "unknown" என இருக்கும்.'
-          : 'Mobile-first inspection capture with camera, GPS tagging, English/Tamil checklist, human verification, and atomic IndexedDB offline sync.'}
-      </p>
-
-      <div className="row-wrap" style={{ marginBottom: '1rem' }}>
-        <a className="button button--sage button--small" href="/api/v1/field-form/download">
-          Download standalone offline HTML form
-        </a>
-        {queueItems.length > 0 && (
-          <>
-            <button type="button" className="button button--primary button--small" onClick={() => void handleSyncQueue()}>
-              Sync pending queue ({queueItems.length})
-            </button>
-            <button type="button" className="button button--secondary button--small" onClick={() => exportQueueAsJson(queueItems, activeProject?.id)}>
-              Export pending JSON
-            </button>
-          </>
-        )}
+    <div className="page page--narrow stack">
+      <div>
+        <h1 className="page__title" style={{ marginBottom: '0.25rem' }}>
+          {lang === 'ta' ? 'கள ஆய்வு' : 'Inspect'}
+        </h1>
+        <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
+          Step {step} of 5 · {STEP_LABELS[step - 1]}
+        </p>
       </div>
 
-      {msg && <div className="notice notice--success">{msg}</div>}
-      {err && <div className="notice notice--error">{err}</div>}
+      <div className="stepper" aria-hidden="true">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <span key={n} className={`stepper__dot${n <= step ? ' stepper__dot--active' : ''}`} />
+        ))}
+      </div>
 
-      <div className="page__grid">
-        <section className="card">
-          <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+      {err && <div className="notice notice--error" role="alert">{err}</div>}
+      {msg && <div className="notice notice--success" role="status">{msg}</div>}
+
+      <section className="card">
+        {step === 1 && (
+          <div className="form">
             <h2 className="card__title" style={{ marginBottom: 0 }}>
-              {lang === 'ta' ? 'கள ஆய்வுப் பதிவு' : `Record field audit (${activeSite?.code ?? 'select a site'})`}
+              {lang === 'ta' ? 'இடத்தைத் தேர்ந்தெடுக்கவும்' : 'Select or capture location'}
             </h2>
-            <button type="button" className="button button--sage button--small" onClick={captureGps}>
-              {lang === 'ta' ? 'GPS பெறுக' : 'Tag GPS'}
-            </button>
-          </div>
-          {gpsMsg && <div className="notice notice--info">{gpsMsg}</div>}
-
-          <form className="form" onSubmit={submitAudit}>
-            <div className="form__row">
+            {sites.length > 0 ? (
               <div className="form__field">
-                <label className="form__label" htmlFor="aud-role">{lang === 'ta' ? 'ஆய்வாளர் பொறுப்பு' : 'Observer role'}</label>
-                <input id="aud-role" className="input" value={role} onChange={(e) => setRole(e.target.value)} readOnly={Boolean(auth.authenticated)} required />
-              </div>
-              <div className="form__field">
-                <label className="form__label" htmlFor="aud-dir">{lang === 'ta' ? 'திசை' : 'Direction'}</label>
-                <select id="aud-dir" className="select" value={direction} onChange={(e) => setDirection(e.target.value)}>
-                  <option value="inbound">inbound</option>
-                  <option value="outbound">outbound</option>
+                <label className="form__label" htmlFor="wiz-site">{t('common.site')}</label>
+                <select
+                  id="wiz-site"
+                  className="select"
+                  value={activeSite?.id ?? ''}
+                  onChange={(e) => selectSite(e.target.value)}
+                >
+                  {sites.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
                 </select>
               </div>
-              <div className="form__field">
-                <label className="form__label" htmlFor="aud-cond">{lang === 'ta' ? 'சூழ்நிலை' : 'Conditions'}</label>
-                <select id="aud-cond" className="select" value={conditions} onChange={(e) => setConditions(e.target.value)}>
-                  <option value="day">day (night stays unknown)</option>
-                  <option value="rain_day">rain_day (night stays unknown)</option>
-                  <option value="dusk">dusk</option>
-                  <option value="night">night</option>
-                  <option value="unknown">unknown</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="form__row">
-              <div className="form__field">
-                <label className="form__label" htmlFor="aud-lat">Lat</label>
-                <input id="aud-lat" type="number" step="any" className="input" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="optional GPS" />
-              </div>
-              <div className="form__field">
-                <label className="form__label" htmlFor="aud-lon">Lon</label>
-                <input id="aud-lon" type="number" step="any" className="input" value={lon} onChange={(e) => setLon(e.target.value)} placeholder="optional GPS" />
-              </div>
-              <div className="form__field">
-                <label className="form__label" htmlFor="aud-acc">Accuracy (±m)</label>
-                <input id="aud-acc" type="number" step="0.1" min="0" className="input" value={gpsAcc} onChange={(e) => setGpsAcc(e.target.value)} />
-              </div>
-            </div>
-
-            <div className="form__row">
-              <div className="form__field">
-                <label className="form__label" htmlFor="aud-time">{lang === 'ta' ? 'நேரம்' : 'Timestamp (auto)'}</label>
-                <input id="aud-time" className="input mono" value={observedAt} onChange={(e) => setObservedAt(e.target.value)} required />
-              </div>
-              <div className="form__field">
-                <label className="form__label" htmlFor="aud-point">{lang === 'ta' ? 'கவனிக்கும் இடம்' : 'Safe observation point'}</label>
-                <input id="aud-point" className="input" value={obsPoint} onChange={(e) => setObsPoint(e.target.value)} placeholder="e.g. West shoulder off carriageway" required />
-              </div>
-            </div>
-
-            <div className="form__row">
-              <div className="form__field">
-                <label className="form__label" htmlFor="aud-cat">Category</label>
-                <select id="aud-cat" className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
-                  <option value="visibility">visibility</option>
-                  <option value="walking_access">walking_access</option>
-                  <option value="signage">signage</option>
-                  <option value="lighting">lighting</option>
-                  <option value="road_surface">road_surface</option>
-                </select>
-              </div>
-              <div className="form__field">
-                <label className="form__label" htmlFor="aud-subj">{lang === 'ta' ? 'கண்டறிதல் சுருக்கம்' : 'Finding summary (optional)'}</label>
-                <input id="aud-subj" className="input" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. Overgrown hedge blocking right view" />
-              </div>
-            </div>
-
-            <fieldset className="form__fieldset">
-              <legend className="form__label" style={{ marginBottom: '0.4rem' }}>
-                {lang === 'ta' ? 'உள்கட்டமைப்பு சரிபார்ப்பு பட்டியல்' : 'Road-safety checklist (English / தமிழ்)'}
-              </legend>
-              <div className="form__row">
-                {CHECKLIST_ITEMS.map((item) => (
-                  <div key={item.key} className="form__field">
-                    <label className="form__label" style={{ fontSize: '0.8rem' }} htmlFor={`chk-${item.key}`}>
-                      {lang === 'ta' ? item.ta : item.en}
-                    </label>
-                    <select
-                      id={`chk-${item.key}`}
-                      className="select"
-                      style={{ minHeight: '2.3rem', fontSize: '0.84rem' }}
-                      value={checklist[item.key] ?? 'not_assessed'}
-                      onChange={(e) => setChecklist((prev) => ({ ...prev, [item.key]: e.target.value }))}
-                    >
-                      {CHECKLIST_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
-                    </select>
-                  </div>
-                ))}
-              </div>
-            </fieldset>
+            ) : (
+              <EmptyState
+                title="No locations yet"
+                body="Add a location on the Map first."
+                action={<Link className="button button--secondary button--small" to="/map">Open Map</Link>}
+              />
+            )}
 
             <div className="row-wrap">
-              <label className="button button--secondary button--small" style={{ cursor: 'pointer' }}>
-                {lang === 'ta' ? 'புகைப்படம் எடு' : 'Camera capture'}
+              <button type="button" className="button button--secondary button--small" onClick={captureGps}>
+                {lang === 'ta' ? 'GPS பெறுக' : 'Use current GPS'}
+              </button>
+              {lat && lon && <StatusBadge tone="success">{lat}, {lon}</StatusBadge>}
+            </div>
+            {gpsMsg && <p className="muted" style={{ margin: 0, fontSize: '0.86rem' }}>{gpsMsg}</p>}
+
+            <div className="form__actions" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="button button--primary" disabled={!activeSite} onClick={() => setStep(2)}>
+                {t('common.next')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="form">
+            <h2 className="card__title" style={{ marginBottom: 0 }}>
+              {lang === 'ta' ? 'புகைப்படம் சேர்க்கவும்' : 'Add a photograph'}
+            </h2>
+            <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
+              Optional. Stand safely off the road before taking photos.
+            </p>
+            <div className="row-wrap">
+              <label className="button button--primary" style={{ cursor: 'pointer' }}>
+                {lang === 'ta' ? 'புகைப்படம் எடு' : 'Take photo'}
                 <input
                   type="file"
                   accept="image/*"
@@ -612,8 +631,8 @@ export function AuditsPage() {
                   onChange={(e) => setPendingPhoto(e.target.files?.[0] ?? null)}
                 />
               </label>
-              <label className="button button--secondary button--small" style={{ cursor: 'pointer' }}>
-                {lang === 'ta' ? 'படம் பதிவேற்று' : 'Upload photo'}
+              <label className="button button--secondary" style={{ cursor: 'pointer' }}>
+                {lang === 'ta' ? 'படம் பதிவேற்று' : 'Upload image'}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -622,162 +641,324 @@ export function AuditsPage() {
                   onChange={(e) => setPendingPhoto(e.target.files?.[0] ?? null)}
                 />
               </label>
-              {pendingPhoto && (
-                <>
-                  <StatusBadge tone="info">{pendingPhoto.name} (EXIF stripped on upload)</StatusBadge>
-                  <button type="button" className="button button--ghost button--small" onClick={() => setPendingPhoto(null)}>Remove photo</button>
-                </>
-              )}
             </div>
 
-            <div className="form__field">
-              <label className="form__label" htmlFor="aud-notes">{lang === 'ta' ? 'குறிப்புகள் & நிச்சயமற்ற தன்மை' : 'Notes & uncertainty'}</label>
-              <textarea id="aud-notes" className="textarea" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            {pendingPhoto && (
+              <div className="stack" style={{ gap: '0.5rem' }}>
+                {photoPreviewUrl && (
+                  <img
+                    src={photoPreviewUrl}
+                    alt="Selected inspection preview"
+                    style={{ maxWidth: '100%', maxHeight: '16rem', borderRadius: '12px', objectFit: 'cover', border: '1px solid var(--color-border)' }}
+                  />
+                )}
+                <div className="row-wrap">
+                  <span className="muted" style={{ fontSize: '0.84rem' }}>{pendingPhoto.name}</span>
+                  <button type="button" className="button button--ghost button--small" onClick={() => setPendingPhoto(null)}>
+                    Remove
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="form__actions" style={{ justifyContent: 'space-between' }}>
+              <button type="button" className="button button--ghost" onClick={() => setStep(1)}>
+                {t('common.back')}
+              </button>
+              <button type="button" className="button button--primary" onClick={() => setStep(3)}>
+                {t('common.next')}
+              </button>
             </div>
-
-            <button type="submit" className="button button--primary" disabled={!activeSite}>
-              {activeSite ? (lang === 'ta' ? 'ஆய்வைச் சேமி' : 'Save inspection (online or offline queue)') : 'Create/select a site first'}
-            </button>
-          </form>
-        </section>
-
-        <section className="card card--sand">
-          <h2 className="card__title">Offline queue &amp; packet import</h2>
-          <p className="card__subtitle">
-            Pending: <strong>{pendingCount}</strong> · Needs review: <strong>{reviewCount}</strong> · Committed audits on site: <strong>{audits.length}</strong>
-          </p>
-          {queueItems.length > 0 && (
-            <ul className="plain-list stack" style={{ gap: '0.4rem', marginBottom: '0.75rem' }}>
-              {queueItems.map((q) => (
-                <li key={q.requestId} style={{ background: '#fff', padding: '0.5rem 0.75rem', borderRadius: '12px', border: '1px solid var(--color-border)', fontSize: '0.82rem' }}>
-                  <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                    <span>
-                      <strong>{q.entityType ?? 'audit'}</strong> · {q.siteCode} · <span className="mono">{q.requestId.slice(0, 12)}</span>
-                    </span>
-                    <StatusBadge tone={q.status === 'failed' || q.status === 'needs_review' ? 'danger' : 'warning'}>{q.status}</StatusBadge>
-                  </div>
-                  {q.lastError && <div className="muted" style={{ marginTop: '0.2rem' }}>{q.lastError}</div>}
-                  {q.status === 'needs_review' && (
-                    <button type="button" className="button button--danger button--small" style={{ marginTop: '0.35rem' }} onClick={() => void handleDismissQueueItem(q)}>
-                      Discard invalid item
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="form">
-            <textarea
-              className="textarea mono"
-              aria-label="Offline packet JSON"
-              placeholder='Paste rs2-field-packet-1 or rs2-offline-queue-1 JSON'
-              value={packetJson}
-              onChange={(e) => { setPacketJson(e.target.value); setQueuePreview(null); }}
-            />
-            <button type="button" className="button button--secondary" onClick={() => void importPacketOrQueue()}>Preview / import JSON</button>
           </div>
-          {queuePreview && (
-            <div className="notice notice--info" style={{ marginTop: '0.6rem' }}>
-              <div>Queue preview: <strong>{queuePreview.valid_items.length}</strong> valid, <strong>{queuePreview.skipped_duplicates}</strong> duplicate(s) skipped, <strong>{queuePreview.media_items_count}</strong> photo(s) must transfer separately.</div>
-              {queuePreview.errors.length > 0 && (
-                <ul style={{ margin: '0.3rem 0', paddingLeft: '1.2rem' }}>
-                  {queuePreview.errors.slice(0, 5).map((e, i) => <li key={i}>{e}</li>)}
-                </ul>
-              )}
-              {queuePreview.valid_items.length > 0 && (
-                <button type="button" className="button button--primary button--small" onClick={() => void handleCommitQueuePreview()}>
-                  Queue {queuePreview.valid_items.length} validated item(s)
-                </button>
-              )}
-            </div>
-          )}
+        )}
 
-          {audits.length > 0 && (
-            <div style={{ marginTop: '1rem' }}>
-              <h3 style={{ fontSize: '0.96rem' }}>Recent committed site audits ({audits.length})</h3>
-              <ul className="plain-list stack" style={{ gap: '0.4rem', marginBottom: '0.75rem' }}>
-                {audits.slice(0, 5).map((a) => (
-                  <li key={a.id} style={{ background: '#fff', padding: '0.5rem 0.75rem', borderRadius: '12px', border: '1px solid var(--color-border)', fontSize: '0.8rem' }}>
-                    <strong>{a.conditions}</strong> · night: {a.night_visibility} · {a.observer_role}
-                    {a.lat !== null && a.lon !== null && ` · GPS ${a.lat.toFixed(5)}, ${a.lon.toFixed(5)}${a.gps_accuracy_m ? ` (±${a.gps_accuracy_m}m)` : ''}`}
-                  </li>
-                ))}
-              </ul>
-              {uploadedMedia.map((m) => (
-                <div key={m.id} className="row-wrap" style={{ marginTop: '0.5rem', background: '#fff', padding: '0.5rem', borderRadius: '12px', border: '1px solid var(--color-border)' }}>
-                  <img src={m.preview_url} alt="Redacted blurred preview" style={{ width: '4.5rem', height: '3.2rem', objectFit: 'cover', borderRadius: '8px' }} />
-                  <div style={{ flex: 1, fontSize: '0.78rem' }}>Redacted preview ({Math.round(m.byte_size / 1024)} KB)</div>
-                  <button type="button" className="button button--small button--danger" onClick={() => void handleDeleteMedia(m.id)}>Delete</button>
+        {step === 3 && (
+          <div className="form">
+            <h2 className="card__title" style={{ marginBottom: 0 }}>
+              {lang === 'ta' ? 'கண்டறிந்த பிரச்சினை' : 'What did you observe?'}
+            </h2>
+            <div className="issue-grid">
+              {ISSUES.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className="issue-chip"
+                  aria-pressed={selectedIssue.key === item.key}
+                  onClick={() => setSelectedIssue(item)}
+                >
+                  {lang === 'ta' ? item.ta : item.en}
+                </button>
+              ))}
+            </div>
+            <div className="form__actions" style={{ justifyContent: 'space-between' }}>
+              <button type="button" className="button button--ghost" onClick={() => setStep(2)}>
+                {t('common.back')}
+              </button>
+              <button type="button" className="button button--primary" onClick={() => setStep(4)}>
+                {t('common.next')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 4 && (
+          <div className="form">
+            <h2 className="card__title" style={{ marginBottom: 0 }}>
+              {lang === 'ta' ? 'குறிப்புகள்' : 'Add observations'}
+            </h2>
+            <div className="form__field">
+              <label className="form__label" htmlFor="wiz-subj">
+                {lang === 'ta' ? 'சுருக்கம்' : 'Short summary'}
+              </label>
+              <input
+                id="wiz-subj"
+                className="input"
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                placeholder={lang === 'ta' ? selectedIssue.ta : `e.g. ${selectedIssue.en} near crossing`}
+              />
+            </div>
+            <div className="form__field">
+              <label className="form__label" htmlFor="wiz-notes">
+                {lang === 'ta' ? 'கூடுதல் குறிப்புகள்' : 'Observations'}
+              </label>
+              <textarea
+                id="wiz-notes"
+                className="textarea"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Describe what is affected and any uncertainty."
+              />
+            </div>
+
+            <details className="disclosure">
+              <summary className="disclosure__summary">Additional details</summary>
+              <div className="disclosure__body form">
+                <div className="form__row">
+                  <div className="form__field">
+                    <label className="form__label" htmlFor="aud-cond">Conditions</label>
+                    <select id="aud-cond" className="select" value={conditions} onChange={(e) => setConditions(e.target.value)}>
+                      <option value="day">Daylight</option>
+                      <option value="rain_day">Rain (day)</option>
+                      <option value="dusk">Dusk</option>
+                      <option value="night">Night</option>
+                      <option value="unknown">Unknown</option>
+                    </select>
+                  </div>
+                  <div className="form__field">
+                    <label className="form__label" htmlFor="aud-dir">Direction</label>
+                    <select id="aud-dir" className="select" value={direction} onChange={(e) => setDirection(e.target.value)}>
+                      <option value="inbound">Inbound</option>
+                      <option value="outbound">Outbound</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="form__row">
+                  <div className="form__field">
+                    <label className="form__label" htmlFor="aud-role">Observer role</label>
+                    <input id="aud-role" className="input" value={role} onChange={(e) => setRole(e.target.value)} readOnly={Boolean(auth.authenticated)} />
+                  </div>
+                  <div className="form__field">
+                    <label className="form__label" htmlFor="aud-point">Observation point</label>
+                    <input id="aud-point" className="input" value={obsPoint} onChange={(e) => setObsPoint(e.target.value)} placeholder="Off-carriageway point" />
+                  </div>
+                </div>
+                <div className="form__row">
+                  <div className="form__field">
+                    <label className="form__label" htmlFor="aud-lat">Latitude</label>
+                    <input id="aud-lat" type="number" step="any" className="input" value={lat} onChange={(e) => setLat(e.target.value)} />
+                  </div>
+                  <div className="form__field">
+                    <label className="form__label" htmlFor="aud-lon">Longitude</label>
+                    <input id="aud-lon" type="number" step="any" className="input" value={lon} onChange={(e) => setLon(e.target.value)} />
+                  </div>
+                </div>
+                <div className="form__row">
+                  {CHECKLIST_ITEMS.map((item) => (
+                    <div key={item.key} className="form__field">
+                      <label className="form__label" style={{ fontSize: '0.8rem' }} htmlFor={`chk-${item.key}`}>
+                        {lang === 'ta' ? item.ta : item.en}
+                      </label>
+                      <select
+                        id={`chk-${item.key}`}
+                        className="select"
+                        style={{ minHeight: '2.25rem', fontSize: '0.84rem' }}
+                        value={checklist[item.key] ?? 'not_assessed'}
+                        onChange={(e) => setChecklist((prev) => ({ ...prev, [item.key]: e.target.value }))}
+                      >
+                        {CHECKLIST_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </details>
+
+            <div className="form__actions" style={{ justifyContent: 'space-between' }}>
+              <button type="button" className="button button--ghost" onClick={() => setStep(3)}>
+                {t('common.back')}
+              </button>
+              <button type="button" className="button button--primary" onClick={() => setStep(5)}>
+                {t('common.next')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 5 && (
+          <div className="form">
+            <h2 className="card__title" style={{ marginBottom: 0 }}>
+              {lang === 'ta' ? 'சரிபார்த்துச் சேமிக்கவும்' : 'Review and save'}
+            </h2>
+            <dl className="details">
+              <div><dt>Location</dt><dd><strong>{activeSite?.name ?? '—'}</strong>{lat && lon ? ` (${lat}, ${lon})` : ''}</dd></div>
+              <div><dt>Issue</dt><dd>{subject.trim() || (lang === 'ta' ? selectedIssue.ta : selectedIssue.en)}</dd></div>
+              <div><dt>Photo</dt><dd>{pendingPhoto ? pendingPhoto.name : 'None'}</dd></div>
+              <div><dt>Conditions</dt><dd>{conditions === 'day' || conditions === 'rain_day' ? `${conditions} (night visibility stays unknown)` : conditions}</dd></div>
+              {notes.trim() && <div><dt>Notes</dt><dd>{notes}</dd></div>}
+            </dl>
+            <div className="form__actions" style={{ justifyContent: 'space-between' }}>
+              <button type="button" className="button button--ghost" onClick={() => setStep(4)}>
+                {t('common.back')}
+              </button>
+              <button type="button" className="button button--primary" disabled={saving || !activeSite} onClick={() => void submitAudit()}>
+                {saving ? 'Saving…' : 'Save inspection'}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <details className="disclosure">
+        <summary className="disclosure__summary">
+          Saved inspections &amp; review ({findings.length})
+          {queueItems.length > 0 ? ` · ${queueItems.length} pending` : ''}
+        </summary>
+        <div className="disclosure__body stack">
+          {queueItems.length > 0 && (
+            <div className="stack" style={{ gap: '0.5rem' }}>
+              <div className="row-wrap">
+                <button type="button" className="button button--primary button--small" onClick={() => void handleSyncQueue()}>
+                  Sync pending ({queueItems.length})
+                </button>
+                <button type="button" className="button button--secondary button--small" onClick={() => exportQueueAsJson(queueItems, activeProject.id)}>
+                  Export JSON
+                </button>
+              </div>
+              {queueItems.map((q) => (
+                <div key={q.requestId} className="row-wrap" style={{ justifyContent: 'space-between', fontSize: '0.84rem', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.4rem' }}>
+                  <span>{q.entityType ?? 'audit'} · {q.siteCode}</span>
+                  <div className="row-wrap">
+                    <StatusBadge tone={q.status === 'failed' || q.status === 'needs_review' ? 'danger' : 'warning'}>{q.status}</StatusBadge>
+                    {q.status === 'needs_review' && (
+                      <button type="button" className="button button--danger button--small" onClick={() => void handleDismissQueueItem(q)}>
+                        Discard
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           )}
-        </section>
-      </div>
 
-      <section className="card" style={{ marginTop: '1rem' }}>
-        <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-          <h2 className="card__title" style={{ marginBottom: 0 }}>Findings review lifecycle (human verification)</h2>
-          <input
-            className="input"
-            style={{ width: '19rem', minHeight: '2.2rem', fontSize: '0.84rem' }}
-            placeholder="Reason (required for reject / reopen)"
-            value={actionReason}
-            onChange={(e) => setActionReason(e.target.value)}
-          />
-        </div>
-        <div className="table-wrap">
-          <table className="table">
-            <thead><tr><th>Subject</th><th>State</th><th>Origin / Night</th><th>Actions</th></tr></thead>
-            <tbody>
-              {findings.length === 0 ? (
-                <tr><td colSpan={4} className="muted">No findings recorded for this site yet.</td></tr>
-              ) : findings.map((f) => (
-                <tr key={f.id}>
-                  <td>
-                    <strong>{f.subject}</strong>
-                    {f.rejection_reason && <div className="muted" style={{ fontSize: '0.8rem' }}>Rejected: {f.rejection_reason}</div>}
-                  </td>
-                  <td><StatusBadge tone={f.state === 'confirmed' || f.state === 'checked' ? 'success' : f.state === 'rejected' ? 'danger' : 'warning'}>{f.state}</StatusBadge></td>
-                  <td><StatusBadge tone={f.origin === 'simulated' ? 'demo' : 'info'}>{f.origin}</StatusBadge> · night: {f.night_status}</td>
-                  <td>
-                    <div className="row-wrap">
-                      {(NEXT_STATES[f.state] ?? []).map((ns) => (
-                        <button
-                          key={ns}
-                          type="button"
-                          className={`button button--small ${ns === 'rejected' ? 'button--danger' : ns === 'confirmed' || ns === 'approved' || ns === 'checked' ? 'button--sage' : 'button--secondary'}`}
-                          onClick={() => void reviewFinding(f, ns)}
-                        >
-                          {ns}
-                        </button>
-                      ))}
-                      <button type="button" className="button button--small button--ghost" onClick={() => void viewHistory(f)}>History</button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+          {uploadedMedia.map((m) => (
+            <div key={m.id} className="row-wrap" style={{ justifyContent: 'space-between' }}>
+              <img src={m.preview_url} alt="Inspection preview" style={{ width: '4rem', height: '3rem', objectFit: 'cover', borderRadius: '8px' }} />
+              <button type="button" className="button button--small button--danger" onClick={() => void handleDeleteMedia(m.id)}>Delete</button>
+            </div>
+          ))}
 
-      {historyFinding && (
-        <section className="card card--sand" style={{ marginTop: '1rem' }}>
+          {audits.length > 0 && (
+            <p className="muted" style={{ fontSize: '0.84rem', margin: 0 }}>
+              {audits.length} recorded visit(s) at {activeSite?.name}.
+            </p>
+          )}
+
           <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-            <h2 className="card__title" style={{ marginBottom: 0 }}>Immutable history: {historyFinding.subject}</h2>
-            <button type="button" className="button button--small button--secondary" onClick={() => setHistoryFinding(null)}>Close</button>
+            <input
+              className="input"
+              style={{ flex: 1, minHeight: '2.2rem', fontSize: '0.84rem' }}
+              placeholder="Reason (required for reject / reopen)"
+              value={actionReason}
+              onChange={(e) => setActionReason(e.target.value)}
+            />
           </div>
-          <ul className="plain-list stack" style={{ gap: '0.4rem', marginTop: '0.75rem' }}>
-            {historyFinding.rows.map((h) => (
-              <li key={h.id} style={{ background: '#fff', padding: '0.55rem 0.8rem', borderRadius: '12px', border: '1px solid var(--color-border)', fontSize: '0.86rem' }}>
-                <strong>{h.from_state ?? 'new'} → {h.to_state}</strong> · {h.actor_role} · <span className="muted">{h.reason}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Finding</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>
+                {findings.length === 0 ? (
+                  <tr><td colSpan={3} className="muted">No inspections yet.</td></tr>
+                ) : findings.map((f) => (
+                  <tr key={f.id}>
+                    <td>
+                      <strong>{f.subject}</strong>
+                      {f.rejection_reason && <div className="muted" style={{ fontSize: '0.8rem' }}>{f.rejection_reason}</div>}
+                    </td>
+                    <td><StatusBadge tone={f.state === 'confirmed' || f.state === 'checked' ? 'success' : f.state === 'rejected' ? 'danger' : 'warning'}>{f.state}</StatusBadge></td>
+                    <td>
+                      <div className="row-wrap">
+                        {(NEXT_STATES[f.state] ?? []).map((ns) => (
+                          <button
+                            key={ns}
+                            type="button"
+                            className={`button button--small ${ns === 'rejected' ? 'button--danger' : 'button--secondary'}`}
+                            onClick={() => void reviewFinding(f, ns)}
+                          >
+                            {ns}
+                          </button>
+                        ))}
+                        <button type="button" className="button button--small button--ghost" onClick={() => void viewHistory(f)}>History</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {historyFinding && (
+            <div className="stack" style={{ gap: '0.35rem', paddingTop: '0.5rem' }}>
+              <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+                <strong>History: {historyFinding.subject}</strong>
+                <button type="button" className="button button--small button--ghost" onClick={() => setHistoryFinding(null)}>Close</button>
+              </div>
+              {historyFinding.rows.map((h) => (
+                <div key={h.id} className="muted" style={{ fontSize: '0.82rem' }}>
+                  {h.from_state ?? 'new'} → {h.to_state} · {h.reason}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <details className="disclosure">
+            <summary className="disclosure__summary">Offline packet tools</summary>
+            <div className="disclosure__body stack">
+              <a className="button button--secondary button--small" style={{ width: 'fit-content' }} href="/api/v1/field-form/download">
+                Download standalone HTML form
+              </a>
+              <textarea
+                className="textarea mono"
+                aria-label="Offline packet JSON"
+                placeholder="Paste offline packet JSON"
+                value={packetJson}
+                onChange={(e) => {
+                  setPacketJson(e.target.value);
+                  setQueuePreview(null);
+                }}
+              />
+              <button type="button" className="button button--secondary button--small" onClick={() => void importPacketOrQueue()}>
+                Validate JSON
+              </button>
+              {queuePreview && queuePreview.valid_items.length > 0 && (
+                <button type="button" className="button button--primary button--small" onClick={() => void handleCommitQueuePreview()}>
+                  Import {queuePreview.valid_items.length} item(s)
+                </button>
+              )}
+            </div>
+          </details>
+        </div>
+      </details>
     </div>
   );
 }

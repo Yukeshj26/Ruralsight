@@ -157,6 +157,10 @@ def test_stage4_consented_journey_conversion_null_and_pause(client: TestClient) 
 
 
 def test_stage5_video_upload_validation_independent_flags_and_cleanup(client: TestClient) -> None:
+    from dataclasses import replace
+
+    # Explicitly simulate an environment without the optional vision worker / weights.
+    client.app.state.settings = replace(client.app.state.settings, vision_python=None)
     fid = client.post("/api/v1/projects", json={"name": "Video Field", "mode": "FIELD"}).json()["id"]
     cor = client.post(
         f"/api/v1/projects/{fid}/corridors",

@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiGet, apiPost } from '../../api/client';
-import { useShell } from '../../app/Shell';
 import type { Project, ResultEnvelope, Site } from '../../api/types';
+import { useShell } from '../../app/Shell';
 import { EmptyState } from '../../components/EmptyState';
 import { StatusBadge } from '../../components/StatusBadge';
 
@@ -45,7 +45,6 @@ interface SolveResult {
   right: SideResult;
   limitations: string;
   ablation: AblationRow[];
-  client_seq?: number;
 }
 
 interface SavedLayout {
@@ -68,30 +67,13 @@ interface SavedComparison {
   created_at: string;
 }
 
-const DEMO_PRESETS: Record<string, ObstacleInput[]> = {
-  pickup: [
-    { id: 'bus', side: 'right', bounds: [9, 19, 2, 4.5], label: 'Stopped bus' },
-    { id: 'hedge', side: 'right', bounds: [5, 8, 0.3, 1.4], label: 'Roadside hedge' },
-  ],
-  market: [
-    { id: 'bus', side: 'right', bounds: [9, 19, 2, 4.5], label: 'Stopped bus' },
-    { id: 'hedge', side: 'right', bounds: [5, 8, 0.3, 1.4], label: 'Roadside hedge' },
-    { id: 'stall', side: 'left', bounds: [6, 9.6, 1, 3], label: 'Market stall' },
-  ],
-  bus_moved: [
-    { id: 'bus', side: 'right', bounds: [22, 32, 2, 4.5], label: 'Bus moved (22 m)' },
-    { id: 'hedge', side: 'right', bounds: [5, 8, 0.3, 1.4], label: 'Roadside hedge' },
-  ],
-  open: [],
-};
-
 function ClearCornerSvg({ obstacles, solved }: { obstacles: ObstacleInput[]; solved: SolveResult }) {
   const W = 800;
-  const H = 315;
+  const H = 300;
   const maxX = Math.max(42, solved.window_m + 2);
   const maxY = Math.max(13, solved.left_lane_m + 2);
   const sx = (x: number) => 400 + (x / maxX) * 380;
-  const sy = (y: number) => 282 - (y / maxY) * 255;
+  const sy = (y: number) => 270 - (y / maxY) * 240;
 
   const drawSideCones = (side: 'left' | 'right', res: SideResult) => {
     const sign = side === 'right' ? 1 : -1;
@@ -121,57 +103,48 @@ function ClearCornerSvg({ obstacles, solved }: { obstacles: ObstacleInput[]; sol
     );
   };
 
+  const roadBottom = sy(solved.near_edge_m);
+  const roadTop = sy(solved.left_lane_m + 2);
+
   return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      role="img"
-      aria-label={`ClearCorner plan: left uninterrupted ${solved.left.uninterrupted_m.toFixed(1)} m, right uninterrupted ${solved.right.uninterrupted_m.toFixed(1)} m`}
-      style={{ width: '100%', height: 'auto', borderRadius: '16px', background: '#faf7f2', border: '1px solid var(--color-border)' }}
-    >
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Junction visibility diagram" style={{ display: 'block', background: '#faf7f2', borderRadius: '12px', border: '1px solid #e0d7c9' }}>
       <defs>
         <pattern id="blockedHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="8" height="8" fill="#c4714a" fillOpacity="0.18" />
+          <rect width="8" height="8" fill="#fbe9e7" fillOpacity="0.65" />
           <line x1="0" y1="0" x2="0" y2="8" stroke="#99251b" strokeWidth="2" strokeOpacity="0.45" />
         </pattern>
       </defs>
-      <rect x={sx(-maxX)} y={sy(solved.left_lane_m + 1.5)} width={sx(maxX) - sx(-maxX)} height={sy(solved.near_edge_m) - sy(solved.left_lane_m + 1.5)} fill="#e8e2d7" />
-      <line x1={sx(-maxX)} y1={sy(solved.near_edge_m)} x2={sx(maxX)} y2={sy(solved.near_edge_m)} stroke="#2c2c2c" strokeWidth="2" />
-      <line x1={sx(-maxX)} y1={sy(solved.right_lane_m)} x2={sx(maxX)} y2={sy(solved.right_lane_m)} stroke="#4e7a54" strokeDasharray="6 4" strokeWidth="1.5" />
-      <line x1={sx(-maxX)} y1={sy(solved.left_lane_m)} x2={sx(maxX)} y2={sy(solved.left_lane_m)} stroke="#665e53" strokeDasharray="6 4" strokeWidth="1.5" />
-      {[-40, -30, -20, -10, 0, 10, 20, 30, 40].map((d) => (
-        <g key={d}>
-          <line x1={sx(d)} y1={sy(solved.near_edge_m)} x2={sx(d)} y2={sy(solved.left_lane_m + 1.5)} stroke="#cbbda8" strokeWidth="0.7" />
-          <text x={sx(d)} y={18} textAnchor="middle" fontSize="10" fill="#665e53">{Math.abs(d)} m</text>
-        </g>
-      ))}
+      <rect x="0" y={roadTop} width={W} height={Math.max(12, roadBottom - roadTop)} fill="#e6e1d7" />
+      <line x1="0" y1={sy(solved.right_lane_m)} x2={W} y2={sy(solved.right_lane_m)} stroke="#665e53" strokeDasharray="8 8" strokeWidth="1.5" />
+      <line x1="0" y1={sy(solved.left_lane_m)} x2={W} y2={sy(solved.left_lane_m)} stroke="#665e53" strokeDasharray="8 8" strokeWidth="1.5" />
       {drawSideCones('left', solved.left)}
       {drawSideCones('right', solved.right)}
       {obstacles.map((o) => {
         const sign = o.side === 'right' ? 1 : -1;
         const x1 = sx(sign * o.bounds[0]);
         const x2 = sx(sign * o.bounds[1]);
-        const rx = Math.min(x1, x2);
-        const rw = Math.abs(x2 - x1);
-        const ry = sy(o.bounds[3]);
-        const rh = sy(o.bounds[2]) - sy(o.bounds[3]);
+        const leftX = Math.min(x1, x2);
+        const w = Math.max(4, Math.abs(x2 - x1));
+        const yTop = sy(o.bounds[3]);
+        const h = Math.max(4, Math.abs(sy(o.bounds[2]) - yTop));
         return (
           <g key={o.id}>
-            <rect x={rx} y={ry} width={rw} height={Math.max(rh, 6)} rx="3" fill={o.id === 'bus' ? '#ac5832' : o.id === 'hedge' ? '#4e7a54' : '#87470b'} stroke="#2c2c2c" strokeWidth="1.2" />
-            <text x={rx + rw / 2} y={ry - 4} textAnchor="middle" fontSize="10" fontWeight="600" fill="#2c2c2c">{o.id}</text>
+            <rect x={leftX} y={yTop} width={w} height={h} fill="#c4714a" fillOpacity="0.9" stroke="#2c2c2c" strokeWidth="1.2" rx="3" />
+            <text x={leftX + w / 2} y={yTop + h / 2 + 4} textAnchor="middle" fontSize="11" fill="#fff" fontWeight="600">
+              {o.label || o.id}
+            </text>
           </g>
         );
       })}
       <circle cx={sx(0)} cy={sy(0)} r="7" fill="#2c2c2c" stroke="#fff" strokeWidth="2" />
-      <text x={sx(0)} y={sy(0) + 19} textAnchor="middle" fontSize="11" fontWeight="700" fill="#2c2c2c">Waiting rider (0, 0)</text>
-      <text x={sx(-maxX + 1)} y={sy(solved.left_lane_m) - 5} fontSize="10" fill="#444">Left lane (y={solved.left_lane_m} m)</text>
-      <text x={sx(maxX - 1)} y={sy(solved.right_lane_m) - 5} textAnchor="end" fontSize="10" fill="#444">Right lane (y={solved.right_lane_m} m)</text>
+      <text x={sx(0)} y={sy(0) + 18} textAnchor="middle" fontSize="11" fontWeight="600" fill="#2c2c2c">Observer</text>
     </svg>
   );
 }
 
-function parseGeomPositive(raw: string): number | null {
-  const t = raw.trim();
-  if (t === '') return null;
+function parsePos(s: string): number | null {
+  const t = s.trim();
+  if (!t) return null;
   const n = Number(t);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
@@ -180,87 +153,71 @@ export function VisibilityPage() {
   const { activeProject, activeSite } = useShell();
   if (!activeProject) {
     return (
-      <div className="page">
-        <h1 className="page__title">
-          Junction <span className="title-accent">ClearCorner</span>
-        </h1>
-        <EmptyState
-          title="Select or create a project first"
-          body="ClearCorner waits for project mode before loading geometry so synthetic presets never appear in FIELD."
-          action={<Link className="button button--primary" to="/projects">Go to Projects</Link>}
-        />
-      </div>
+      <EmptyState
+        title="No projects available"
+        body="Create a project to assess junction visibility."
+        action={<Link className="button button--primary" to="/settings">Create a project</Link>}
+      />
     );
   }
-  return <VisibilityEditor key={`${activeProject.id}:${activeProject.mode}`} project={activeProject} site={activeSite} />;
+  return <VisibilityEditor key={`${activeProject.id}:${activeSite?.id ?? 'none'}`} project={activeProject} site={activeSite} />;
 }
 
 function VisibilityEditor({ project, site }: { project: Project; site: Site | null }) {
-  const isDemo = project.mode === 'DEMO';
-  const [nearEdgeStr, setNearEdgeStr] = useState(isDemo ? '5' : '');
-  const [rightLaneStr, setRightLaneStr] = useState(isDemo ? '7' : '');
-  const [leftLaneStr, setLeftLaneStr] = useState(isDemo ? '11' : '');
+  const [nearEdgeStr, setNearEdgeStr] = useState('');
+  const [rightLaneStr, setRightLaneStr] = useState('');
+  const [leftLaneStr, setLeftLaneStr] = useState('');
   const [windowStr, setWindowStr] = useState('40');
-  const [geomSource, setGeomSource] = useState(isDemo ? 'DEMO synthetic geometry' : '');
-  const [layoutOrigin, setLayoutOrigin] = useState<'assumed' | 'measured'>(isDemo ? 'assumed' : 'measured');
-  const [saveAsBaseline, setSaveAsBaseline] = useState(false);
-
-  const [obstacles, setObstacles] = useState<ObstacleInput[]>(
-    isDemo ? (DEMO_PRESETS.pickup ?? []).map((o) => ({ ...o, bounds: [...o.bounds] as [number, number, number, number] })) : [],
-  );
+  const [geomSource, setGeomSource] = useState('');
   const [setbackM, setSetbackM] = useState(0);
+  const [obstacles, setObstacles] = useState<ObstacleInput[]>([]);
   const [solved, setSolved] = useState<SolveResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [layouts, setLayouts] = useState<SavedLayout[]>([]);
   const [comparisons, setComparisons] = useState<SavedComparison[]>([]);
-  const [saveName, setSaveName] = useState(isDemo ? 'Proposed scenario' : '');
-  const [cmpBase, setCmpBase] = useState('');
-  const [cmpProp, setCmpProp] = useState('');
-  const [cmpName, setCmpName] = useState('');
   const [customId, setCustomId] = useState('');
   const [customSide, setCustomSide] = useState<'left' | 'right'>('right');
   const [customBounds, setCustomBounds] = useState<[string, string, string, string]>(['', '', '', '']);
+  const [saveName, setSaveName] = useState('');
+  const [saveAsBaseline, setSaveAsBaseline] = useState(true);
+  const [layoutOrigin, setLayoutOrigin] = useState<'measured' | 'assumed'>('measured');
+  const [cmpBase, setCmpBase] = useState('');
+  const [cmpProp, setCmpProp] = useState('');
+  const [cmpName, setCmpName] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const seqRef = useRef(0);
-  const loadEpochRef = useRef(0);
 
-  const nearVal = parseGeomPositive(nearEdgeStr);
-  const rightVal = parseGeomPositive(rightLaneStr);
-  const leftVal = parseGeomPositive(leftLaneStr);
-  const windowVal = parseGeomPositive(windowStr);
+  const nearVal = parsePos(nearEdgeStr);
+  const rightVal = parsePos(rightLaneStr);
+  const leftVal = parsePos(leftLaneStr);
+  const windowVal = parsePos(windowStr);
   const geomReady = nearVal !== null && rightVal !== null && leftVal !== null && windowVal !== null;
 
-  const solveNow = useCallback(
-    async (obs: ObstacleInput[], setback: number) => {
-      if (nearVal === null || rightVal === null || leftVal === null || windowVal === null) {
-        setSolved(null);
-        return;
-      }
-      const mySeq = ++seqRef.current;
-      try {
-        const res = await apiPost<ResultEnvelope<SolveResult>>(
-          `/projects/${project.id}/visibility/solve`,
-          {
-            near_edge_m: nearVal,
-            right_lane_m: rightVal,
-            left_lane_m: leftVal,
-            window_m: windowVal,
-            setback_m: setback,
-            obstacles: obs,
-            client_seq: mySeq,
-            include_ablation: true,
-          },
-        );
-        if (mySeq !== seqRef.current) return;
+  const solveNow = useCallback(async (obs: ObstacleInput[], sb: number) => {
+    if (nearVal === null || rightVal === null || leftVal === null || windowVal === null) return;
+    const seq = ++seqRef.current;
+    try {
+      const res = await apiPost<ResultEnvelope<SolveResult>>(
+        `/projects/${project.id}/visibility/solve`,
+        {
+          near_edge_m: nearVal,
+          right_lane_m: rightVal,
+          left_lane_m: leftVal,
+          window_m: windowVal,
+          setback_m: sb,
+          obstacles: obs,
+          client_seq: seq,
+          include_ablation: true,
+        },
+      );
+      if (seq === seqRef.current) {
         setSolved(res.data);
-        setError(null);
-      } catch (err) {
-        if (mySeq !== seqRef.current) return;
-        setError(err instanceof Error ? err.message : 'Invalid geometry.');
+        setErr(null);
       }
-    },
-    [project.id, nearVal, rightVal, leftVal, windowVal],
-  );
+    } catch (e) {
+      if (seq === seqRef.current) setErr(e instanceof Error ? e.message : 'Invalid measurements.');
+    }
+  }, [project.id, nearVal, rightVal, leftVal, windowVal]);
 
   useEffect(() => {
     if (!geomReady) {
@@ -276,19 +233,16 @@ function VisibilityEditor({ project, site }: { project: Project; site: Site | nu
       setComparisons([]);
       return;
     }
-    const ep = ++loadEpochRef.current;
     try {
       const [lRes, cRes] = await Promise.all([
         apiGet<ResultEnvelope<SavedLayout[]>>(`/projects/${project.id}/sites/${site.id}/layouts`),
         apiGet<ResultEnvelope<SavedComparison[]>>(`/projects/${project.id}/sites/${site.id}/layouts/comparisons`),
       ]);
-      if (ep !== loadEpochRef.current) return;
       setLayouts(lRes.data);
       setComparisons(cRes.data);
       if (lRes.data[0]) setCmpBase((prev) => (lRes.data.some((l) => l.id === prev) ? prev : lRes.data[0]!.id));
       if (lRes.data[1]) setCmpProp((prev) => (lRes.data.some((l) => l.id === prev) ? prev : lRes.data[1]!.id));
     } catch {
-      if (ep !== loadEpochRef.current) return;
       setLayouts([]);
       setComparisons([]);
     }
@@ -298,67 +252,36 @@ function VisibilityEditor({ project, site }: { project: Project; site: Site | nu
     void loadLayouts();
   }, [loadLayouts]);
 
-  const applyPreset = (key: string) => {
-    if (!isDemo) return;
-    setNearEdgeStr('5');
-    setRightLaneStr('7');
-    setLeftLaneStr('11');
-    setWindowStr('40');
-    setObstacles((DEMO_PRESETS[key] ?? []).map((o) => ({ ...o, bounds: [...o.bounds] as [number, number, number, number] })));
-    setSetbackM(0);
-    setMsg(null);
-  };
-
-  const updateBusX = (newX: number) => {
-    setObstacles((prev) => prev.map((o) => (o.id === 'bus' ? { ...o, bounds: [newX, newX + 10, o.bounds[2], o.bounds[3]] } : o)));
-  };
-
-  const toggleObstacle = (key: 'bus' | 'hedge' | 'stall') => {
-    if (!isDemo) return;
-    setObstacles((prev) => {
-      if (prev.some((o) => o.id === key)) return prev.filter((o) => o.id !== key);
-      const template = DEMO_PRESETS.market?.find((o) => o.id === key);
-      return template ? [...prev, { ...template, bounds: [...template.bounds] as [number, number, number, number] }] : prev;
-    });
-  };
-
-  const addCustomObstacle = (e: React.FormEvent) => {
+  const addObstacle = (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setErr(null);
     const id = customId.trim().replace(/\s+/g, '_');
     if (!id) {
-      setError('Enter an obstacle ID.');
+      setErr('Enter an obstruction name.');
       return;
     }
-    const nums = customBounds.map((v) => v.trim());
-    if (nums.some((v) => v === '' || !Number.isFinite(Number(v)))) {
-      setError('Enter all four measured obstacle bounds (x_min, x_max, y_min, y_max). Blank is never treated as zero.');
+    if (customBounds.some((v) => v.trim() === '' || !Number.isFinite(Number(v)))) {
+      setErr('Enter all four measured bounds (m).');
       return;
     }
-    const b = nums.map(Number) as [number, number, number, number];
-    setObstacles((prev) => [
-      ...prev.filter((o) => o.id !== id),
-      { id, side: customSide, bounds: b, label: id },
-    ]);
+    const b = customBounds.map(Number) as [number, number, number, number];
+    setObstacles((prev) => [...prev.filter((o) => o.id !== id), { id, side: customSide, bounds: b, label: id }]);
     setCustomId('');
     setCustomBounds(['', '', '', '']);
   };
 
   const saveLayout = async () => {
-    if (!site || !geomReady || nearVal === null || rightVal === null || leftVal === null || windowVal === null) {
-      setError('Enter all road dimensions before saving a ClearCorner layout.');
-      return;
-    }
-    if (!isDemo && !geomSource.trim()) {
-      setError('Enter the geometry measurement source before saving in FIELD mode.');
+    if (!site || !geomReady || nearVal === null || rightVal === null || leftVal === null || windowVal === null) return;
+    if (!geomSource.trim()) {
+      setErr('Enter the measurement source under Road dimensions.');
       return;
     }
     if (!saveName.trim()) {
-      setError('Enter a name for this scenario/layout.');
+      setErr('Enter a name for this assessment.');
       return;
     }
+    setErr(null);
     setMsg(null);
-    setError(null);
     try {
       await apiPost(`/projects/${project.id}/sites/${site.id}/layouts`, {
         name: saveName.trim(),
@@ -369,335 +292,149 @@ function VisibilityEditor({ project, site }: { project: Project; site: Site | nu
         window_m: windowVal,
         setback_m: setbackM,
         obstacles,
-        origin: isDemo ? 'simulated' : layoutOrigin,
-        source: geomSource.trim() || 'ClearCorner interactive editor',
+        origin: layoutOrigin,
+        source: geomSource.trim(),
       });
-      setMsg(`Saved "${saveName.trim()}" to ${site.code}.`);
+      setMsg('Assessment saved.');
       setSaveName('');
       void loadLayouts();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save layout.');
-    }
-  };
-
-  const cloneLayout = async (layoutId: string, baseName: string) => {
-    if (!site) return;
-    try {
-      await apiPost(`/projects/${project.id}/sites/${site.id}/layouts/${layoutId}/clone`, {
-        name: `${baseName} (hypothetical copy)`,
-      });
-      setMsg(`Cloned "${baseName}" as a hypothetical scenario.`);
-      void loadLayouts();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Clone failed.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not save assessment.');
     }
   };
 
   const saveComparison = async () => {
     if (!site || !cmpBase || !cmpProp) return;
     try {
-      const label = cmpName.trim() || 'Hypothetical comparison';
       await apiPost(`/projects/${project.id}/sites/${site.id}/layouts/compare`, {
-        name: label,
+        name: cmpName.trim() || 'Before and after comparison',
         baseline_layout_id: cmpBase,
         proposed_layout_id: cmpProp,
         actor_role: 'field_officer',
       });
-      setMsg(`Saved comparison "${label}" linked to ${site.code}. Actual follow-up still requires fresh evidence.`);
+      setMsg('Comparison saved.');
       setCmpName('');
       void loadLayouts();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Comparison failed.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Comparison failed.');
     }
   };
 
-  const busObs = isDemo ? obstacles.find((o) => o.id === 'bus') : undefined;
-
   return (
-    <div className="page">
-      <h1 className="page__title">
-        Junction <span className="title-accent">ClearCorner</span>
-      </h1>
-      <p className="page__lead">
-        2D flat-plan sight-line analysis for {site ? `${site.code} — ${site.name}` : 'your site'}.
-        No speed data required. Never produces a “safe to cross” decision.{' '}
-        <StatusBadge tone="warning">Modelled scenario — even on measured sites</StatusBadge>
-      </p>
-
-      {isDemo && (
-        <div className="row-wrap no-print" style={{ marginBottom: '1rem' }}>
-          <button type="button" className="button button--secondary button--small" onClick={() => applyPreset('pickup')}>School pickup</button>
-          <button type="button" className="button button--secondary button--small" onClick={() => applyPreset('market')}>Market day (all)</button>
-          <button type="button" className="button button--secondary button--small" onClick={() => applyPreset('bus_moved')}>Bus moved (22 m + hedge)</button>
-          <button type="button" className="button button--secondary button--small" onClick={() => applyPreset('open')}>Open roadside (none)</button>
-          <button type="button" className="button button--ghost button--small" onClick={() => window.print()}>Print snapshot</button>
-        </div>
-      )}
-
-      <section className="card card--sand no-print" style={{ marginBottom: '1rem' }}>
-        <h2 className="card__title" style={{ marginBottom: '0.35rem' }}>
-          {isDemo ? 'Road geometry (DEMO defaults editable)' : 'Measured road geometry (FIELD — required)'}
-        </h2>
-        <p className="muted" style={{ fontSize: '0.82rem', marginTop: 0 }}>
-          Enter tape/survey distances from waiting rider (0, 0). The {windowStr || '—'} m view window is explicitly modelled. Never infer metres from an uncalibrated photo.
-        </p>
-        <div className="form__row">
-          <div className="form__field">
-            <label className="form__label" htmlFor="cc-near">Near road edge y (m)</label>
-            <input id="cc-near" type="number" step="0.1" className="input" value={nearEdgeStr} onChange={(e) => setNearEdgeStr(e.target.value)} placeholder="e.g. measured m" />
-          </div>
-          <div className="form__field">
-            <label className="form__label" htmlFor="cc-right">Right lane centre y (m)</label>
-            <input id="cc-right" type="number" step="0.1" className="input" value={rightLaneStr} onChange={(e) => setRightLaneStr(e.target.value)} placeholder="e.g. measured m" />
-          </div>
-          <div className="form__field">
-            <label className="form__label" htmlFor="cc-left">Left lane centre y (m)</label>
-            <input id="cc-left" type="number" step="0.1" className="input" value={leftLaneStr} onChange={(e) => setLeftLaneStr(e.target.value)} placeholder="e.g. measured m" />
-          </div>
-          <div className="form__field">
-            <label className="form__label" htmlFor="cc-win">Modelled view window (m)</label>
-            <input id="cc-win" type="number" step="1" className="input" value={windowStr} onChange={(e) => setWindowStr(e.target.value)} placeholder="40" />
-          </div>
-          <div className="form__field">
-            <label className="form__label" htmlFor="cc-src">Measurement source</label>
-            <input id="cc-src" className="input" value={geomSource} onChange={(e) => setGeomSource(e.target.value)} placeholder="steel tape / survey sheet" />
-          </div>
-        </div>
-      </section>
-
-      {error && <div className="notice notice--error">{error}</div>}
+    <div className="stack">
+      {err && <div className="notice notice--error">{err}</div>}
       {msg && <div className="notice notice--success">{msg}</div>}
 
-      {!geomReady && (
-        <div className="notice notice--info">
-          Enter near road edge, right lane centre, left lane centre, and modelled view window above to run ClearCorner geometry. No placeholder dimensions are assumed in FIELD mode.
+      <section className="card stack">
+        <div>
+          <h2 className="card__title" style={{ marginBottom: '0.2rem' }}>Junction visibility</h2>
+          <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
+            Enter measured distances to see left and right unobstructed sight lines.
+          </p>
         </div>
-      )}
 
-      {solved && (
-        <>
-          <div className="metrics-row">
-            <div className="metric-tile">
-              <div className="metric-tile__label">Left uninterrupted view</div>
-              <div className="metric-tile__value">{solved.left.uninterrupted_m.toFixed(2)} m</div>
-              <div className="metric-tile__sub">{solved.left.first_blocker_ids.length > 0 ? `First blocker: ${solved.left.first_blocker_ids.join(', ')}` : 'No block modelled in window'}</div>
-            </div>
-            <div className="metric-tile">
-              <div className="metric-tile__label">Right uninterrupted view</div>
-              <div className="metric-tile__value">{solved.right.uninterrupted_m.toFixed(2)} m</div>
-              <div className="metric-tile__sub">{solved.right.first_blocker_ids.length > 0 ? `First blocker: ${solved.right.first_blocker_ids.join(', ')}` : 'No block modelled in window'}</div>
-            </div>
-            <div className="metric-tile">
-              <div className="metric-tile__label">Modelled window</div>
-              <div className="metric-tile__value">{solved.window_m} m</div>
-              <div className="metric-tile__sub">Hash: <span className="mono">{solved.input_hash.slice(0, 8)}</span></div>
-            </div>
-          </div>
+        <div className="form__row">
+          <div className="form__field"><label className="form__label" htmlFor="cc-near">Road edge (m)</label><input id="cc-near" type="number" step="0.1" className="input" value={nearEdgeStr} onChange={(e) => setNearEdgeStr(e.target.value)} placeholder="e.g. 5" /></div>
+          <div className="form__field"><label className="form__label" htmlFor="cc-right">Right lane (m)</label><input id="cc-right" type="number" step="0.1" className="input" value={rightLaneStr} onChange={(e) => setRightLaneStr(e.target.value)} placeholder="e.g. 7" /></div>
+          <div className="form__field"><label className="form__label" htmlFor="cc-left">Left lane (m)</label><input id="cc-left" type="number" step="0.1" className="input" value={leftLaneStr} onChange={(e) => setLeftLaneStr(e.target.value)} placeholder="e.g. 11" /></div>
+          <div className="form__field"><label className="form__label" htmlFor="cc-src">Source</label><input id="cc-src" className="input" value={geomSource} onChange={(e) => setGeomSource(e.target.value)} placeholder="e.g. steel tape" /></div>
+        </div>
 
-          <section className="card" style={{ marginBottom: '1rem' }}>
+        {solved ? (
+          <>
+            <div className="form__row">
+              <div className="card card--sand" style={{ padding: '1rem' }}>
+                <div className="muted" style={{ fontSize: '0.82rem' }}>Left visibility</div>
+                <strong style={{ fontSize: '1.5rem' }}>{solved.left.uninterrupted_m.toFixed(1)} m</strong>
+              </div>
+              <div className="card card--sand" style={{ padding: '1rem' }}>
+                <div className="muted" style={{ fontSize: '0.82rem' }}>Right visibility</div>
+                <strong style={{ fontSize: '1.5rem' }}>{solved.right.uninterrupted_m.toFixed(1)} m</strong>
+              </div>
+            </div>
             <ClearCornerSvg obstacles={obstacles} solved={solved} />
-            <p className="muted" style={{ fontSize: '0.82rem', marginTop: '0.6rem', marginBottom: 0 }}>{solved.limitations}</p>
-          </section>
-        </>
-      )}
+          </>
+        ) : (
+          <p className="muted" style={{ margin: 0 }}>Enter measured road distances above to render the junction diagram.</p>
+        )}
+      </section>
 
-      <div className="page__grid">
-        <section className="card no-print">
-          <h2 className="card__title">Obstacles &amp; scenario controls</h2>
-          <div className="form">
-            {isDemo && (
-              <div className="row-wrap">
-                {(['bus', 'hedge', 'stall'] as const).map((k) => {
-                  const active = obstacles.some((o) => o.id === k);
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      aria-pressed={active}
-                      className={`button button--small ${active ? 'button--sage' : 'button--secondary'}`}
-                      onClick={() => toggleObstacle(k)}
-                    >
-                      {active ? '✓ ' : '+ '}{k}
-                    </button>
-                  );
-                })}
+      <section className="card stack">
+        <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Add obstruction</h3>
+        <form className="form" onSubmit={addObstacle}>
+          <div className="form__row">
+            <input className="input" aria-label="Obstruction name" placeholder="e.g. hedge or parked bus" value={customId} onChange={(e) => setCustomId(e.target.value)} required />
+            <select className="select" aria-label="Side" value={customSide} onChange={(e) => setCustomSide(e.target.value as 'left' | 'right')}>
+              <option value="right">Right</option>
+              <option value="left">Left</option>
+            </select>
+          </div>
+          <div className="form__row">
+            {(['Start x (m)', 'End x (m)', 'Near y (m)', 'Far y (m)'] as const).map((lbl, idx) => (
+              <div key={lbl} className="form__field">
+                <label className="form__label" style={{ fontSize: '0.78rem' }}>{lbl}</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  className="input"
+                  value={customBounds[idx]}
+                  onChange={(e) => {
+                    const next = [...customBounds] as [string, string, string, string];
+                    next[idx] = e.target.value;
+                    setCustomBounds(next);
+                  }}
+                />
               </div>
+            ))}
+          </div>
+          <div className="row-wrap">
+            <button type="submit" className="button button--secondary button--small">Add obstruction</button>
+            {obstacles.length > 0 && (
+              <button type="button" className="button button--ghost button--small" onClick={() => setObstacles([])}>Clear all</button>
             )}
-            {busObs && (
-              <div className="form__field">
-                <label className="form__label" htmlFor="bus-offset">Bus near offset x (m): <strong>{busObs.bounds[0]} m</strong></label>
-                <input id="bus-offset" type="range" min="1" max="30" step="1" value={busObs.bounds[0]} onChange={(e) => updateBusX(Number(e.target.value))} />
-              </div>
-            )}
+          </div>
+        </form>
+
+        {site && (
+          <div className="form__row" style={{ alignItems: 'end', borderTop: '1px solid var(--color-border)', paddingTop: '1rem' }}>
             <div className="form__field">
-              <label className="form__label" htmlFor="rider-setback">Rider setback (m): <strong>{setbackM.toFixed(1)} m</strong></label>
-              <input id="rider-setback" type="range" min="0" max="4" step="0.5" value={setbackM} onChange={(e) => setSetbackM(Number(e.target.value))} />
+              <label className="form__label" htmlFor="cc-save-name">Save assessment</label>
+              <input id="cc-save-name" className="input" value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="e.g. Current junction" />
             </div>
-
-            {site && (
-              <div className="stack" style={{ gap: '0.45rem' }}>
-                <div className="form__row">
-                  <input className="input" aria-label="Layout name" value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="Scenario / baseline name" />
-                  <select className="select" aria-label="Layout origin" style={{ width: 'auto' }} value={layoutOrigin} onChange={(e) => setLayoutOrigin(e.target.value as 'assumed' | 'measured')}>
-                    <option value="measured">Measured input</option>
-                    <option value="assumed">Hypothetical scenario</option>
-                  </select>
-                </div>
-                <label className="row-wrap" style={{ fontSize: '0.82rem', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={saveAsBaseline} onChange={(e) => setSaveAsBaseline(e.target.checked)} />
-                  <span>Mark as baseline observation (do not invent a baseline if unsurveyed)</span>
-                </label>
-                <button type="button" className="button button--primary" disabled={!geomReady} onClick={() => void saveLayout()}>
-                  Save scenario to {site.code}
-                </button>
-              </div>
-            )}
+            <select className="select" aria-label="Assessment type" value={layoutOrigin} onChange={(e) => setLayoutOrigin(e.target.value as 'measured' | 'assumed')}>
+              <option value="measured">Measured condition</option>
+              <option value="assumed">Hypothetical change</option>
+            </select>
+            <button type="button" className="button button--primary" disabled={!geomReady} onClick={() => void saveLayout()}>
+              Save assessment
+            </button>
           </div>
+        )}
+      </section>
 
-          <hr style={{ border: 0, borderTop: '1px solid var(--color-border)', margin: '1rem 0' }} />
-          <h3 style={{ fontSize: '0.98rem' }}>Add custom rectangle obstacle</h3>
-          <form className="form" onSubmit={addCustomObstacle}>
-            <div className="form__row">
-              <input className="input" aria-label="Obstacle ID" placeholder="e.g. signboard" value={customId} onChange={(e) => setCustomId(e.target.value)} required />
-              <select className="select" aria-label="Obstacle side" value={customSide} onChange={(e) => setCustomSide(e.target.value as 'left' | 'right')}>
-                <option value="right">right</option>
-                <option value="left">left</option>
-              </select>
-            </div>
-            <div className="form__row">
-              {(['x_min', 'x_max', 'y_min', 'y_max'] as const).map((lbl, idx) => (
-                <div key={lbl} className="form__field">
-                  <label className="form__label" style={{ fontSize: '0.78rem' }}>{lbl} (m)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    className="input"
-                    value={customBounds[idx]}
-                    placeholder="m"
-                    onChange={(e) => {
-                      const next = [...customBounds] as [string, string, string, string];
-                      next[idx] = e.target.value;
-                      setCustomBounds(next);
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
-            <div className="row-wrap">
-              <button type="submit" className="button button--secondary button--small">Add / replace obstacle</button>
-              {obstacles.length > 0 && (
-                <button type="button" className="button button--ghost button--small" onClick={() => setObstacles([])}>Clear obstacles</button>
-              )}
-            </div>
-          </form>
-        </section>
-
-        <section className="card">
-          <h2 className="card__title">Single-object removal impact</h2>
-          <p className="card__subtitle">Recomputed removing one obstacle at a time to reveal overlapping blockers.</p>
-          {!solved || solved.ablation.length === 0 ? (
-            <p className="muted">No obstacles solved yet.</p>
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>Remove</th><th>Added left</th><th>Added right</th><th>Overlap note</th></tr></thead>
-                <tbody>
-                  {solved.ablation.map((a) => (
-                    <tr key={a.removed_obstacle_id}>
-                      <td><strong>{a.removed_obstacle_id}</strong></td>
-                      <td>+{a.added_left_m.toFixed(2)} m</td>
-                      <td>+{a.added_right_m.toFixed(2)} m</td>
-                      <td>{a.masked_by_overlap ? <StatusBadge tone="warning">Masked</StatusBadge> : <StatusBadge tone="success">Unblocks</StatusBadge>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {solved && (
-        <section className="card" style={{ marginTop: '1rem' }}>
-          <h2 className="card__title">Text equivalent — sight-line intervals</h2>
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Side</th><th>Type</th><th>Start (m)</th><th>End (m)</th><th>Blockers</th></tr></thead>
-              <tbody>
-                {(['left', 'right'] as const).map((side) => {
-                  const sr = solved[side];
-                  return (
-                    <Fragment key={side}>
-                      {sr.visible_intervals.map((v, i) => (
-                        <tr key={`${side}-vis-${i}`}><td>{side}</td><td><StatusBadge tone="success">Visible</StatusBadge></td><td>{v.start_m.toFixed(4)}</td><td>{v.end_m.toFixed(4)}</td><td>—</td></tr>
-                      ))}
-                      {sr.blocked_intervals.map((b, i) => (
-                        <tr key={`${side}-blk-${i}`}><td>{side}</td><td><StatusBadge tone="danger">Blocked</StatusBadge></td><td>{b.start_m.toFixed(4)}</td><td>{b.end_m.toFixed(4)}</td><td>{b.blocker_ids.join(', ')}</td></tr>
-                      ))}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+      {layouts.length >= 2 && (
+        <section className="card stack">
+          <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Compare changes</h3>
+          <div className="form__row" style={{ alignItems: 'end' }}>
+            <select className="select" aria-label="Before layout" value={cmpBase} onChange={(e) => setCmpBase(e.target.value)}>
+              {layouts.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+            <select className="select" aria-label="After layout" value={cmpProp} onChange={(e) => setCmpProp(e.target.value)}>
+              {layouts.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+            <input className="input" placeholder="Comparison label" value={cmpName} onChange={(e) => setCmpName(e.target.value)} />
+            <button type="button" className="button button--sage" onClick={() => void saveComparison()}>Compare</button>
           </div>
-        </section>
-      )}
-
-      {layouts.length > 0 && (
-        <section className="card card--sand" style={{ marginTop: '1rem' }}>
-          <h2 className="card__title">Saved layouts &amp; hypothetical comparisons for {site?.code}</h2>
-          <div className="table-wrap" style={{ marginBottom: '1rem' }}>
-            <table className="table">
-              <thead><tr><th>Name</th><th>Role / Origin</th><th>Geometry</th><th>Left (m)</th><th>Right (m)</th><th className="no-print">Action</th></tr></thead>
-              <tbody>
-                {layouts.map((l) => (
-                  <tr key={l.id}>
-                    <td><strong>{l.name}</strong></td>
-                    <td><StatusBadge tone={l.is_baseline ? 'info' : 'neutral'}>{l.is_baseline ? 'Baseline' : 'Hypothetical'}</StatusBadge> <span className="muted" style={{ fontSize: '0.78rem' }}>({l.origin})</span></td>
-                    <td className="muted" style={{ fontSize: '0.78rem' }}>{l.near_edge_m}/{l.right_lane_m}/{l.left_lane_m} m (win {l.window_m} m)</td>
-                    <td>{l.solved.left.uninterrupted_m.toFixed(2)} m</td>
-                    <td>{l.solved.right.uninterrupted_m.toFixed(2)} m</td>
-                    <td className="no-print">
-                      <button type="button" className="button button--small button--secondary" onClick={() => void cloneLayout(l.id, l.name)}>Clone</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {layouts.length >= 2 && (
-            <div className="form__row no-print" style={{ marginBottom: '0.75rem', alignItems: 'end' }}>
-              <div className="form__field">
-                <label className="form__label">Reference layout</label>
-                <select className="select" value={cmpBase} onChange={(e) => setCmpBase(e.target.value)}>
-                  {layouts.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                </select>
-              </div>
-              <div className="form__field">
-                <label className="form__label">Compared layout</label>
-                <select className="select" value={cmpProp} onChange={(e) => setCmpProp(e.target.value)}>
-                  {layouts.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                </select>
-              </div>
-              <div className="form__field">
-                <label className="form__label">Comparison label</label>
-                <input className="input" value={cmpName} onChange={(e) => setCmpName(e.target.value)} placeholder="e.g. Hedge trimmed (hypothetical)" />
-              </div>
-              <button type="button" className="button button--sage" onClick={() => void saveComparison()}>Save comparison</button>
-            </div>
-          )}
-
           {comparisons.length > 0 && (
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>Saved comparison (modelled only)</th><th>Left delta</th><th>Right delta</th></tr></thead>
+                <thead><tr><th>Comparison</th><th>Left change</th><th>Right change</th></tr></thead>
                 <tbody>
                   {comparisons.map((c) => (
                     <tr key={c.id}>
-                      <td><strong>{c.name}</strong></td>
-                      <td>{c.delta_left_m >= 0 ? '+' : ''}{c.delta_left_m.toFixed(2)} m</td>
-                      <td>{c.delta_right_m >= 0 ? '+' : ''}{c.delta_right_m.toFixed(2)} m</td>
+                      <td>{c.name}</td>
+                      <td>{c.delta_left_m >= 0 ? '+' : ''}{c.delta_left_m.toFixed(1)} m</td>
+                      <td>{c.delta_right_m >= 0 ? '+' : ''}{c.delta_right_m.toFixed(1)} m</td>
                     </tr>
                   ))}
                 </tbody>
@@ -706,6 +443,48 @@ function VisibilityEditor({ project, site }: { project: Project; site: Site | nu
           )}
         </section>
       )}
+
+      <details className="disclosure">
+        <summary className="disclosure__summary">Advanced details</summary>
+        <div className="disclosure__body stack">
+          <div className="form__row">
+            <div className="form__field">
+              <label className="form__label" htmlFor="cc-win">View window (m)</label>
+              <input id="cc-win" type="number" step="1" className="input" value={windowStr} onChange={(e) => setWindowStr(e.target.value)} />
+            </div>
+            <div className="form__field">
+              <label className="form__label" htmlFor="cc-setback">Observer setback (m)</label>
+              <input id="cc-setback" type="number" step="0.5" min="0" max="4" className="input" value={setbackM} onChange={(e) => setSetbackM(Number(e.target.value))} />
+            </div>
+          </div>
+          <label className="row-wrap" style={{ fontSize: '0.86rem' }}>
+            <input type="checkbox" checked={saveAsBaseline} onChange={(e) => setSaveAsBaseline(e.target.checked)} />
+            <span>Mark saved assessment as measured baseline</span>
+          </label>
+          {solved && (
+            <>
+              <p className="muted" style={{ fontSize: '0.84rem', margin: 0 }}>{solved.limitations}</p>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>Side</th><th>Segment</th><th>Start (m)</th><th>End (m)</th><th>Blockers</th></tr></thead>
+                  <tbody>
+                    {(['left', 'right'] as const).map((side) => (
+                      <Fragment key={side}>
+                        {solved[side].visible_intervals.map((v, i) => (
+                          <tr key={`${side}-v-${i}`}><td>{side}</td><td><StatusBadge tone="success">Visible</StatusBadge></td><td>{v.start_m.toFixed(2)}</td><td>{v.end_m.toFixed(2)}</td><td>—</td></tr>
+                        ))}
+                        {solved[side].blocked_intervals.map((b, i) => (
+                          <tr key={`${side}-b-${i}`}><td>{side}</td><td><StatusBadge tone="danger">Blocked</StatusBadge></td><td>{b.start_m.toFixed(2)}</td><td>{b.end_m.toFixed(2)}</td><td>{b.blocker_ids.join(', ')}</td></tr>
+                        ))}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      </details>
     </div>
   );
 }

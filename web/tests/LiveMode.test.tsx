@@ -33,34 +33,26 @@ describe('Live FIELD mode, Google Maps links, GPS errors and offline sync', () =
     );
   });
 
-  it('shows empty database-driven dashboard in FIELD mode and handles GPS permission denial', async () => {
+  it('shows clean Map page and handles GPS permission denial gracefully', async () => {
     vi.stubGlobal('isSecureContext', true);
-    vi.stubGlobal('navigator', {
-      ...navigator,
-      geolocation: {
-        getCurrentPosition: (_ok: unknown, err: (e: { code: number }) => void) => err({ code: 1 }),
-        watchPosition: (_ok: unknown, err: (e: { code: number }) => void) => {
-          err({ code: 1 });
-          return 1;
-        },
-        clearWatch: () => {},
+    const geo = {
+      getCurrentPosition: (_ok: unknown, err: (e: { code: number }) => void) => err({ code: 1 }),
+      watchPosition: (_ok: unknown, err: (e: { code: number }) => void) => {
+        err({ code: 1 });
+        return 1;
       },
-    });
+      clearWatch: () => {},
+    };
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: geo });
     mockApi({
       'GET /api/v1/projects': () => json([FIELD_PROJECT]),
       [`GET /api/v1/projects/${FIELD_PROJECT.id}/sites`]: () => json({ data: [], units: {}, sample_count: 0, source_status: 'unknown', evidence_ids: [], warnings: [], revision: 1 }),
-      [`GET /api/v1/projects/${FIELD_PROJECT.id}/corridors`]: () => json({ data: [{ id: 'c1', code: 'SH1', name: 'Pilot SH', length_m: 3000, time_zone: 'Asia/Kolkata', direction_increasing: 'inbound', target_kmh: null, verified_speed_limit_kmh: null, limit_source: null, approach_start_u_m: -900, approach_end_u_m: -400, transition_start_u_m: -400, transition_end_u_m: -250, core_start_u_m: -250, core_end_u_m: 250, origin: 'measured', revision: 1 }], units: {}, sample_count: 1, source_status: 'ok', evidence_ids: [], warnings: [], revision: 1 }),
-      [`GET /api/v1/projects/${FIELD_PROJECT.id}/corridors/c1/zones?direction=inbound`]: () => json({ data: { direction: 'inbound', corridor_length_m: 3000, site_zones: [], overlaps: [] }, units: {}, sample_count: 0, source_status: 'ok', evidence_ids: [], warnings: [], revision: 1 }),
-      [`GET /api/v1/projects/${FIELD_PROJECT.id}/screening`]: () => json({ data: { worklist: [], needs_evidence: [], ordering_rule: '' }, units: {}, sample_count: 0, source_status: 'unknown', evidence_ids: [], warnings: [], revision: 1 }),
-      [`GET /api/v1/projects/${FIELD_PROJECT.id}/dashboard`]: () => json({
-        data: { mode: 'FIELD', revision: 1, total_corridors: 1, total_sites: 0, sites_with_gps: 0, total_surveyed_locations: 0, total_audits: 0, verified_hazards: 0, pending_inspections: 0, sites_without_audit: 0, visibility_issues: 0, visibility_layouts_saved: 0, valid_vehicle_observations: 0, speed_distributions: { video_timing_only: { count: 0, min_kmh: null, median_kmh: null, p85_kmh: null, max_kmh: null }, bus_gps_only: { count: 0, min_kmh: null, median_kmh: null, p85_kmh: null, max_kmh: null } }, proposed_interventions: 0, saved_plans: 0, work_orders_total: 0, work_orders_implemented: 0, available_budget_inr: null, allocated_budget_inr: null, completed_follow_ups: 0, reopened_follow_ups: 0 },
-        units: {}, sample_count: 0, source_status: 'unknown', evidence_ids: [], warnings: [], revision: 1,
-      }),
+      [`GET /api/v1/projects/${FIELD_PROJECT.id}/corridors`]: () => json({ data: [], units: {}, sample_count: 0, source_status: 'unknown', evidence_ids: [], warnings: [], revision: 1 }),
+      [`GET /api/v1/projects/${FIELD_PROJECT.id}/findings`]: () => json({ data: [], units: {}, sample_count: 0, source_status: 'unknown', evidence_ids: [], warnings: [], revision: 1 }),
     });
 
-    renderApp('/');
-    expect(await screen.findByText('Avail: Not set')).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: 'Use my location' }));
+    renderApp('/map');
+    await userEvent.click(await screen.findByRole('button', { name: 'My location' }));
     expect(await screen.findByText(/Location permission denied/i)).toBeInTheDocument();
   });
 
@@ -85,7 +77,6 @@ describe('Live FIELD mode, Google Maps links, GPS errors and offline sync', () =
     expect(res.remaining).toBe(0);
     await waitFor(() => expect(sentHeaders[0]?.['X-Request-Id']).toBe('sync_test_unique_1'));
 
-    // Simulate 409 conflict -> marked needs_review (never silently overwritten)
     vi.stubGlobal('fetch', vi.fn(async () =>
       json({ error: { code: 'idempotency_conflict', message: 'Conflict detected' } }, 409),
     ));
@@ -102,7 +93,6 @@ describe('Live FIELD mode, Google Maps links, GPS errors and offline sync', () =
     expect(cRes.conflicts).toBe(1);
     expect((await listQueuedInspections(FIELD_PROJECT.id))[0]?.status).toBe('needs_review');
 
-    // Simulate 401 expired login -> halted and preserved
     await removeQueuedInspection('sync_conflict_1');
     vi.stubGlobal('fetch', vi.fn(async () =>
       json({ error: { code: 'session_expired', message: 'Expired' } }, 401),

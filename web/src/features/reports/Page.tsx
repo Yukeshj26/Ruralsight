@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiGet } from '../../api/client';
-import { useShell } from '../../app/Shell';
 import type { ResultEnvelope } from '../../api/types';
+import { useShell } from '../../app/Shell';
+import { EmptyState } from '../../components/EmptyState';
 import { StatusBadge } from '../../components/StatusBadge';
+import { useI18n } from '../../i18n';
 
 interface ReportSnapshot {
   app_revision: string;
@@ -15,95 +18,166 @@ interface ReportSnapshot {
   disclaimer: string;
 }
 
+interface FindingRow {
+  id: string;
+  subject: string;
+  category: string;
+  state: string;
+}
+
+interface PlanRow {
+  id: string;
+  name: string;
+  state: string;
+  budget_inr: number;
+  selected_codes: string[];
+}
+
+function formatINR(val: number): string {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(val);
+}
+
 export function ReportsPage() {
+  const { t } = useI18n();
   const { activeProject } = useShell();
   const [snap, setSnap] = useState<ReportSnapshot | null>(null);
-  const [demoChecks, setDemoChecks] = useState<Record<string, unknown> | null>(null);
+  const [findings, setFindings] = useState<FindingRow[]>([]);
+  const [plans, setPlans] = useState<PlanRow[]>([]);
 
   useEffect(() => {
-    if (!activeProject) return;
-    apiGet<ResultEnvelope<ReportSnapshot>>(`/projects/${activeProject.id}/reports/summary`)
+    if (!activeProject) {
+      setSnap(null);
+      setFindings([]);
+      setPlans([]);
+      return;
+    }
+    const pid = activeProject.id;
+    apiGet<ResultEnvelope<ReportSnapshot>>(`/projects/${pid}/reports/summary`)
       .then((r) => setSnap(r.data))
       .catch(() => setSnap(null));
-    setDemoChecks(null);
+    apiGet<ResultEnvelope<FindingRow[]>>(`/projects/${pid}/findings`)
+      .then((r) => setFindings(r.data))
+      .catch(() => setFindings([]));
+    apiGet<ResultEnvelope<PlanRow[]>>(`/projects/${pid}/plans`)
+      .then((r) => setPlans(r.data))
+      .catch(() => setPlans([]));
   }, [activeProject]);
 
-  const runDemoChecks = async () => {
-    if (!activeProject) return;
-    try {
-      const data = await apiGet<Record<string, unknown>>(`/projects/${activeProject.id}/demo-checks`);
-      setDemoChecks(data);
-    } catch {
-      setDemoChecks({ error: 'DEMO-only endpoint unavailable or blocked for FIELD projects.' });
-    }
-  };
-
-  if (!activeProject || !snap) {
+  if (!activeProject) {
     return (
-      <div className="page">
-        <h1 className="page__title">District <span className="title-accent">brief</span></h1>
-        <p className="muted">Select an active project to view its redacted summary brief.</p>
+      <div className="page page--narrow">
+        <h1 className="page__title">{t('nav.reports')}</h1>
+        <EmptyState
+          title="No projects available"
+          body="Create a project to view and export reports."
+          action={<Link className="button button--primary" to="/settings">Create a project</Link>}
+        />
       </div>
     );
   }
 
   return (
-    <div className="page">
-      <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+    <div className="page stack">
+      <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
         <h1 className="page__title" style={{ marginBottom: 0 }}>
-          District <span className="title-accent">brief &amp; exports</span>
+          {t('nav.reports')}
         </h1>
         <div className="row-wrap no-print">
-          <button type="button" className="button button--primary button--small" onClick={() => window.print()}>Print / PDF</button>
-          <a className="button button--secondary button--small" href={`/api/v1/projects/${activeProject.id}/reports/export.json`}>Export JSON</a>
-          <a className="button button--secondary button--small" href={`/api/v1/projects/${activeProject.id}/reports/export.csv`}>Export CSV</a>
+          <button type="button" className="button button--primary button--small" onClick={() => window.print()}>
+            {t('common.print')}
+          </button>
+          <a className="button button--secondary button--small" href={`/api/v1/projects/${activeProject.id}/reports/export.json`}>
+            JSON
+          </a>
+          <a className="button button--secondary button--small" href={`/api/v1/projects/${activeProject.id}/reports/export.csv`}>
+            CSV
+          </a>
         </div>
       </div>
 
-      {snap.project.synthetic_notice && (
-        <div className="notice notice--warning">{snap.project.synthetic_notice}</div>
-      )}
-
-      <section className="card" style={{ marginBottom: '1rem' }}>
-        <h2 className="card__title">{snap.project.name} — Snapshot rev {snap.project.revision}</h2>
-        <p className="muted" style={{ fontSize: '0.86rem' }}>
-          Generated: {snap.generated_at_ist} · Responsible role: {snap.responsible_role}
-        </p>
-        <div className="metrics-row">
-          <div className="metric-tile"><div className="metric-tile__label">Sites</div><div className="metric-tile__value">{snap.counts.sites}</div></div>
-          <div className="metric-tile"><div className="metric-tile__label">Findings</div><div className="metric-tile__value">{snap.counts.findings}</div></div>
-          <div className="metric-tile"><div className="metric-tile__label">Visibility plans</div><div className="metric-tile__value">{snap.counts.visibility_layouts}</div></div>
-          <div className="metric-tile"><div className="metric-tile__label">Saved budgets</div><div className="metric-tile__value">{snap.counts.saved_plans}</div></div>
-        </div>
-        <h3 style={{ fontSize: '1rem' }}>Known gaps</h3>
-        <ul>
-          {snap.known_gaps.map((g, i) => <li key={i}>{g}</li>)}
-        </ul>
-        <h3 style={{ fontSize: '1rem' }}>Privacy &amp; redaction exclusions</h3>
-        <ul>
-          {snap.exclusions.map((e, i) => <li key={i}>{e}</li>)}
-        </ul>
-        <p className="muted" style={{ fontSize: '0.84rem', marginBottom: 0 }}>{snap.disclaimer}</p>
-      </section>
-
-      {activeProject.mode === 'DEMO' && (
-        <section className="card card--sand no-print">
-          <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-            <div>
-              <h2 className="card__title" style={{ marginBottom: 0 }}>Live DEMO acceptance checks</h2>
-              <span className="muted" style={{ fontSize: '0.82rem' }}>Recomputes all fixture checks via production backend services.</span>
-            </div>
-            <button type="button" className="button button--sage button--small" onClick={() => void runDemoChecks()}>Run live checks</button>
+      {!snap ? (
+        <p className="muted">{t('common.loading')}</p>
+      ) : (
+        <article className="card stack">
+          <div>
+            <h2 className="card__title" style={{ marginBottom: '0.25rem' }}>{snap.project.name}</h2>
+            <p className="muted" style={{ fontSize: '0.86rem', margin: 0 }}>
+              Generated {snap.generated_at_ist}
+            </p>
           </div>
-          {demoChecks && (
-            <pre className="mono" style={{ background: '#fff', padding: '0.85rem', borderRadius: '14px', border: '1px solid var(--color-border)', overflowX: 'auto' }}>
-              {JSON.stringify(demoChecks, null, 2)}
-            </pre>
+
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Section</th><th>Count</th></tr></thead>
+              <tbody>
+                <tr><td>Survey locations</td><td>{snap.counts.sites ?? 0}</td></tr>
+                <tr><td>Inspection findings</td><td>{snap.counts.findings ?? 0}</td></tr>
+                <tr><td>Visibility assessments</td><td>{snap.counts.visibility_layouts ?? 0}</td></tr>
+                <tr><td>Saved plans</td><td>{snap.counts.saved_plans ?? 0}</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div>
+            <h3 style={{ fontSize: '1.05rem', marginBottom: '0.5rem' }}>Inspection history</h3>
+            {findings.length === 0 ? (
+              <p className="muted">No inspections recorded yet.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>Finding</th><th>Category</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {findings.map((f) => (
+                      <tr key={f.id}>
+                        <td>{f.subject}</td>
+                        <td className="muted">{f.category.replaceAll('_', ' ')}</td>
+                        <td><StatusBadge tone={f.state === 'confirmed' || f.state === 'checked' ? 'success' : 'neutral'}>{f.state}</StatusBadge></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <h3 style={{ fontSize: '1.05rem', marginBottom: '0.5rem' }}>Saved plans</h3>
+            {plans.length === 0 ? (
+              <p className="muted">No budget plans saved yet.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>Plan</th><th>Interventions</th><th>Budget</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {plans.map((p) => (
+                      <tr key={p.id}>
+                        <td><strong>{p.name}</strong></td>
+                        <td>{p.selected_codes.join(', ') || '—'}</td>
+                        <td>{formatINR(p.budget_inr)}</td>
+                        <td><StatusBadge tone={p.state === 'approved' ? 'success' : 'neutral'}>{p.state}</StatusBadge></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {snap.known_gaps.length > 0 && (
+            <details className="disclosure">
+              <summary className="disclosure__summary">Data limitations &amp; privacy</summary>
+              <div className="disclosure__body stack" style={{ fontSize: '0.86rem' }}>
+                <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
+                  {snap.known_gaps.map((g, i) => <li key={i}>{g}</li>)}
+                </ul>
+                <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
+                  {snap.exclusions.map((e, i) => <li key={i}>{e}</li>)}
+                </ul>
+                <p className="muted" style={{ margin: 0 }}>{snap.disclaimer}</p>
+              </div>
+            </details>
           )}
-          <div style={{ marginTop: '0.5rem' }}>
-            <StatusBadge tone="demo">DEMO-only verification endpoint</StatusBadge>
-          </div>
-        </section>
+        </article>
       )}
     </div>
   );

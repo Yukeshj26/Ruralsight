@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiGet, apiPost } from '../../api/client';
-import { useShell } from '../../app/Shell';
 import type { ResultEnvelope } from '../../api/types';
+import { useShell } from '../../app/Shell';
+import { EmptyState } from '../../components/EmptyState';
 import { StatusBadge } from '../../components/StatusBadge';
 
 interface OptionRow {
@@ -44,12 +46,6 @@ interface PlanSolveResult {
   zero_effect_sensitivity: { note: string };
 }
 
-interface CameraResult {
-  selected: { sites: string; dry_score: number; stress_score: number; min_score: number } | null;
-  all_candidates: { sites: string; dry_score: number; stress_score: number; min_score: number }[];
-  disclaimer: string;
-}
-
 function formatINR(val: number): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(val);
 }
@@ -58,21 +54,20 @@ export function PlanningPage() {
   const { activeProject, activeSite } = useShell();
   const [options, setOptions] = useState<OptionRow[]>([]);
   const [savedPlans, setSavedPlans] = useState<SavedPlan[]>([]);
-  const [budget, setBudget] = useState(activeProject?.mode === 'FIELD' ? 0 : 50000);
-  const [reserve, setReserve] = useState(0);
-  const [horizon, setHorizon] = useState(1);
-  const [mandatory, setMandatory] = useState(activeProject?.mode === 'FIELD' ? '' : 'V01');
+  const [budget, setBudget] = useState('');
+  const [reserve, setReserve] = useState('0');
+  const [horizon, setHorizon] = useState('1');
+  const [mandatory, setMandatory] = useState('');
   const [plan, setPlan] = useState<PlanSolveResult | null>(null);
-  const [requireAB, setRequireAB] = useState(false);
-  const [camera, setCamera] = useState<CameraResult | null>(null);
-  const isDemo = activeProject?.mode === 'DEMO';
-  const [newCode, setNewCode] = useState(isDemo ? 'F' : '');
-  const [newName, setNewName] = useState(isDemo ? 'Sign visibility study' : '');
-  const [newUpfront, setNewUpfront] = useState(isDemo ? '9000' : '');
-  const [newAnnual, setNewAnnual] = useState(isDemo ? '1000' : '');
-  const [newLow, setNewLow] = useState(isDemo ? '3' : '');
-  const [newHigh, setNewHigh] = useState(isDemo ? '5' : '');
+
+  const [newCode, setNewCode] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newUpfront, setNewUpfront] = useState('');
+  const [newAnnual, setNewAnnual] = useState('');
+  const [newLow, setNewLow] = useState('');
+  const [newHigh, setNewHigh] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
 
   const loadMeta = useCallback(() => {
     if (!activeProject) return;
@@ -80,89 +75,68 @@ export function PlanningPage() {
     apiGet<ResultEnvelope<SavedPlan[]>>(`/projects/${activeProject.id}/plans`).then((r) => setSavedPlans(r.data)).catch(() => setSavedPlans([]));
   }, [activeProject]);
 
-  const solve = useCallback(
-    async (b: number, r: number, h: number, m: string, saveName?: string) => {
-      if (!activeProject) return;
+  useEffect(() => {
+    loadMeta();
+    setPlan(null);
+  }, [loadMeta]);
+
+  const solve = async (saveName?: string) => {
+    if (!activeProject) return;
+    setErr(null);
+    setMsg(null);
+    const budgetNum = Number(budget);
+    if (!budget.trim() || !Number.isFinite(budgetNum) || budgetNum < 0) {
+      setErr('Enter an available budget.');
+      return;
+    }
+    try {
       const res = await apiPost<ResultEnvelope<PlanSolveResult>>(
         `/projects/${activeProject.id}/plans/solve`,
         {
-          budget_inr: b,
-          reserve_inr: r,
-          horizon_years: h,
-          mandatory_sites: m.split(',').map((s) => s.trim()).filter(Boolean),
+          budget_inr: budgetNum,
+          reserve_inr: Number(reserve) || 0,
+          horizon_years: Math.max(1, Number(horizon) || 1),
+          mandatory_sites: mandatory.split(',').map((s) => s.trim()).filter(Boolean),
           save_as_name: saveName,
         },
       );
       setPlan(res.data);
       if (saveName) {
-        setMsg(`Saved proposed plan "${saveName}" and created draft work orders.`);
+        setMsg('Plan saved.');
         loadMeta();
       }
-    },
-    [activeProject, loadMeta],
-  );
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not calculate plan.');
+    }
+  };
 
-  const runCamera = useCallback(
-    async (reqAB: boolean) => {
-      if (!activeProject) return;
-      const res = await apiPost<ResultEnvelope<CameraResult>>(
-        `/projects/${activeProject.id}/plans/camera-extension`,
-        {
-          sites: 'ABCDE', count: 3,
-          pair_weights: { AB: 35, BC: 25, CD: 25, DE: 15 },
-          dry: ['0.90', '0.90', '0.90', '0.90', '0.90'],
-          stress: ['0.80', '0.35', '0.85', '0.80', '0.85'],
-          required_pair: reqAB ? 'AB' : null,
-        },
-      );
-      setCamera(res.data);
-    },
-    [activeProject],
-  );
-
-  useEffect(() => {
-    if (!activeProject) return;
-    loadMeta();
-    if (activeProject.mode === 'DEMO') {
-      setBudget(50000);
-      setMandatory('V01');
-      void solve(50000, reserve, horizon, 'V01');
-      void runCamera(requireAB);
-    } else {
-      setBudget(0);
-      setMandatory('');
+  const addOption = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeProject || !activeSite) return;
+    setErr(null);
+    setMsg(null);
+    try {
+      await apiPost(`/projects/${activeProject.id}/options`, {
+        code: newCode.trim(),
+        site_id: activeSite.id,
+        name: newName.trim(),
+        upfront_inr: Number(newUpfront),
+        annual_inr: Number(newAnnual) || 0,
+        low_points: Number(newLow) || 0,
+        high_points: Number(newHigh) || 0,
+        price_confirmed: true,
+        origin: 'measured',
+      });
       setNewCode('');
       setNewName('');
       setNewUpfront('');
       setNewAnnual('');
       setNewLow('');
       setNewHigh('');
-      setPlan(null);
-      setCamera(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeProject?.id, activeProject?.mode]);
-
-  const addOption = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeProject || !activeSite) return;
-    setMsg(null);
-    try {
-      await apiPost(`/projects/${activeProject.id}/options`, {
-        code: newCode,
-        site_id: activeSite.id,
-        name: newName,
-        upfront_inr: Number(newUpfront),
-        annual_inr: Number(newAnnual),
-        low_points: Number(newLow),
-        high_points: Number(newHigh),
-        price_confirmed: true,
-        origin: 'assumed',
-      });
-      setMsg(`Added option ${newCode} for ${activeSite.code}.`);
+      setMsg('Intervention option added.');
       loadMeta();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Could not add option.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not add option.');
     }
   };
 
@@ -172,171 +146,82 @@ export function PlanningPage() {
       await apiPost(`/projects/${activeProject.id}/plans/${p.id}/review`, {
         state,
         reviewer_role: 'district_committee_chair',
-        review_notes: `Reviewed as ${state}`,
+        review_notes: `Marked ${state}`,
         expected_revision: p.revision,
       });
-      setMsg(`Plan "${p.name}" marked ${state}.`);
       loadMeta();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Plan review failed.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Update failed.');
     }
   };
 
-  return (
-    <div className="page">
-      <h1 className="page__title">
-        Intervention &amp; <span className="title-accent">budget planner</span>
-      </h1>
-      <p className="page__lead">
-        Hard-cap INR planner with transparent committee priority points (unrelated to crash probability). Works with zero speed data.
-      </p>
+  if (!activeProject) {
+    return (
+      <EmptyState
+        title="No projects available"
+        body="Create a project to plan interventions."
+        action={<Link className="button button--primary" to="/settings">Create a project</Link>}
+      />
+    );
+  }
 
+  return (
+    <div className="stack">
+      {err && <div className="notice notice--error">{err}</div>}
       {msg && <div className="notice notice--success">{msg}</div>}
 
-      <section className="card" style={{ marginBottom: '1rem' }}>
-        {activeProject?.mode === 'DEMO' && (
-          <div className="row-wrap" style={{ marginBottom: '0.75rem' }}>
-            <button type="button" className="button button--secondary button--small" onClick={() => { setBudget(50000); void solve(50000, reserve, horizon, mandatory); }}>₹50,000 demo</button>
-            <button type="button" className="button button--secondary button--small" onClick={() => { setBudget(40000); void solve(40000, reserve, horizon, mandatory); }}>₹40,000 demo</button>
-            <button type="button" className="button button--secondary button--small" onClick={() => { setBudget(14999); void solve(14999, reserve, horizon, mandatory); }}>₹14,999 infeasible</button>
+      <section className="card stack">
+        <h2 className="card__title" style={{ marginBottom: 0 }}>Intervention planning</h2>
+        <div className="form__row" style={{ alignItems: 'end' }}>
+          <div className="form__field">
+            <label className="form__label" htmlFor="pl-budget">Available budget (INR)</label>
+            <input id="pl-budget" type="number" min="0" className="input" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="e.g. 50000" />
           </div>
-        )}
-
-        <div className="form__row">
-          <div className="form__field"><label className="form__label" htmlFor="pl-budget">Budget cap (INR)</label><input id="pl-budget" type="number" className="input" value={budget} onChange={(e) => setBudget(Number(e.target.value))} /></div>
-          <div className="form__field"><label className="form__label" htmlFor="pl-reserve">Reserve (INR)</label><input id="pl-reserve" type="number" className="input" value={reserve} onChange={(e) => setReserve(Number(e.target.value))} /></div>
-          <div className="form__field"><label className="form__label" htmlFor="pl-horizon">Horizon (years)</label><input id="pl-horizon" type="number" min="1" className="input" value={horizon} onChange={(e) => setHorizon(Math.max(1, Number(e.target.value)))} /></div>
-          <div className="form__field"><label className="form__label" htmlFor="pl-mand">Mandatory sites</label><input id="pl-mand" className="input" value={mandatory} onChange={(e) => setMandatory(e.target.value)} /></div>
+          <button type="button" className="button button--primary" onClick={() => void solve()}>
+            Calculate plan
+          </button>
+          <button type="button" className="button button--secondary" disabled={!budget.trim()} onClick={() => void solve(`Plan ${formatINR(Number(budget))}`)}>
+            Save plan
+          </button>
         </div>
-        <div className="row-wrap" style={{ marginTop: '0.85rem' }}>
-          <button type="button" className="button button--primary" onClick={() => void solve(budget, reserve, horizon, mandatory)}>Solve budget</button>
-          <button type="button" className="button button--sage" onClick={() => void solve(budget, reserve, horizon, mandatory, `Plan ${formatINR(budget)}`)}>Save as draft work orders</button>
-        </div>
-      </section>
 
-      {plan && (
-        <section className="card" style={{ marginBottom: '1rem' }}>
-          <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.6rem' }}>
-            <h2 className="card__title" style={{ marginBottom: 0 }}>Solver outcome</h2>
-            <StatusBadge tone={plan.status === 'optimal' ? 'success' : 'danger'}>{plan.status} ({plan.solver})</StatusBadge>
-          </div>
-          {plan.status === 'infeasible' ? (
+        {plan && (
+          plan.status === 'infeasible' ? (
             <div className="notice notice--error" style={{ marginBottom: 0 }}>
-              <strong>Infeasible under current constraints.</strong>{' '}
-              {plan.minimum_extra_inr !== null && `Minimum additional budget needed: ${formatINR(plan.minimum_extra_inr)}. `}
-              Binding: {plan.binding_constraints.join('; ')}.
+              Budget is insufficient under current constraints.
+              {plan.minimum_extra_inr !== null ? ` Additional needed: ${formatINR(plan.minimum_extra_inr)}.` : ''}
             </div>
           ) : (
-            <>
-              <div className="metrics-row">
-                <div className="metric-tile"><div className="metric-tile__label">Selected options</div><div className="metric-tile__value">{plan.selected_ids.join(' + ') || 'None'}</div></div>
-                <div className="metric-tile"><div className="metric-tile__label">Total cost</div><div className="metric-tile__value">{formatINR(plan.total_cost_inr)}</div></div>
-                <div className="metric-tile"><div className="metric-tile__label">Remaining</div><div className="metric-tile__value">{formatINR(plan.remaining_inr)}</div></div>
-                <div className="metric-tile"><div className="metric-tile__label">Priority points (low–high)</div><div className="metric-tile__value">{plan.low_points_total}–{plan.high_points_total}</div></div>
-              </div>
-              {plan.alternatives.length > 0 && (
-                <p className="muted" style={{ fontSize: '0.84rem' }}>
-                  Top alternatives: {plan.alternatives.slice(0, 3).map((a) => `${a.selected_ids.join('+')} (${formatINR(a.total_cost_inr)}, ${a.low_points_total} pts)`).join(' · ')}
-                </p>
-              )}
-              <p className="muted" style={{ fontSize: '0.84rem', marginBottom: 0 }}>{plan.zero_effect_sensitivity.note}</p>
-            </>
-          )}
-        </section>
-      )}
-
-      <div className="page__grid">
-        <section className="card">
-          <h2 className="card__title">Option catalogue</h2>
-          <div className="table-wrap" style={{ marginBottom: '1rem' }}>
-            <table className="table">
-              <thead><tr><th>ID</th><th>Site</th><th>Package</th><th>Cost ({horizon} yr)</th><th>Points</th></tr></thead>
-              <tbody>
-                {options.map((o) => {
-                  const selected = plan?.selected_ids.includes(o.code);
-                  return (
-                    <tr key={o.id} className={selected ? 'is-selected' : undefined}>
-                      <td><strong>{o.code}</strong></td>
-                      <td>{o.site_code}</td>
-                      <td>{o.name}</td>
-                      <td>{formatINR(o.upfront_inr + horizon * o.annual_inr)}</td>
-                      <td>{o.low_points}–{o.high_points}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {activeSite && (
-            <form className="form" onSubmit={addOption}>
-              <h3 style={{ fontSize: '0.96rem', margin: 0 }}>Add editable option ({activeSite.code})</h3>
-              <div className="form__row">
-                <input className="input" aria-label="Option code" value={newCode} onChange={(e) => setNewCode(e.target.value)} required />
-                <input className="input" aria-label="Option name" value={newName} onChange={(e) => setNewName(e.target.value)} required />
-              </div>
-              <div className="form__row">
-                <input type="number" min="0" className="input" aria-label="Upfront INR" placeholder="Upfront" value={newUpfront} onChange={(e) => setNewUpfront(e.target.value)} required />
-                <input type="number" min="0" className="input" aria-label="Annual INR" placeholder="Annual" value={newAnnual} onChange={(e) => setNewAnnual(e.target.value)} required />
-                <input type="number" min="0" className="input" aria-label="Low pts" value={newLow} onChange={(e) => setNewLow(e.target.value)} required />
-                <input type="number" min="0" className="input" aria-label="High pts" value={newHigh} onChange={(e) => setNewHigh(e.target.value)} required />
-              </div>
-              <div><button type="submit" className="button button--secondary button--small">Add option</button></div>
-            </form>
-          )}
-        </section>
-
-        {activeProject?.mode === 'DEMO' && (
-          <section className="card card--sand">
-            <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-              <h2 className="card__title" style={{ marginBottom: 0 }}>Separate camera scenario (ABCDE)</h2>
-              <label className="row-wrap" style={{ fontSize: '0.85rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={requireAB} onChange={(e) => { setRequireAB(e.target.checked); void runCamera(e.target.checked); }} />
-                <span>Require pair AB</span>
-              </label>
+            <div className="table-wrap">
+              <table className="table">
+                <tbody>
+                  <tr><td>Recommended interventions</td><td><strong>{plan.selected_ids.join(', ') || 'None'}</strong></td></tr>
+                  <tr><td>Estimated cost</td><td>{formatINR(plan.total_cost_inr)}</td></tr>
+                  <tr><td>Remaining budget</td><td>{formatINR(plan.remaining_inr)}</td></tr>
+                </tbody>
+              </table>
             </div>
-            {camera?.selected && (
-              <>
-                <p>Selected: <strong>{camera.selected.sites}</strong> · Dry: <strong>{camera.selected.dry_score.toFixed(2)}</strong> · Stress: <strong>{camera.selected.stress_score.toFixed(4)}</strong></p>
-                <div className="table-wrap">
-                  <table className="table">
-                    <thead><tr><th>Sites</th><th>Dry</th><th>Stress</th><th>Min (robust)</th></tr></thead>
-                    <tbody>
-                      {camera.all_candidates.slice(0, 6).map((c) => (
-                        <tr key={c.sites} className={c.sites === camera.selected?.sites ? 'is-selected' : undefined}>
-                          <td><strong>{c.sites}</strong></td>
-                          <td>{c.dry_score.toFixed(2)}</td>
-                          <td>{c.stress_score.toFixed(4)}</td>
-                          <td>{c.min_score.toFixed(4)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <p className="muted" style={{ fontSize: '0.8rem', marginTop: '0.6rem', marginBottom: 0 }}>{camera.disclaimer}</p>
-              </>
-            )}
-          </section>
+          )
         )}
-      </div>
+      </section>
 
       {savedPlans.length > 0 && (
-        <section className="card" style={{ marginTop: '1rem' }}>
-          <h2 className="card__title">Saved plans &amp; committee approval</h2>
+        <section className="card stack">
+          <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Saved plans</h3>
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Name</th><th>Selected</th><th>Budget</th><th>Status / Reviewer</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Plan</th><th>Selected</th><th>Budget</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
                 {savedPlans.map((p) => (
                   <tr key={p.id}>
-                    <td><strong>{p.name}</strong> (rev {p.revision})</td>
-                    <td>{p.selected_codes.join(' + ')}</td>
+                    <td><strong>{p.name}</strong></td>
+                    <td>{p.selected_codes.join(', ') || '—'}</td>
                     <td>{formatINR(p.budget_inr)}</td>
-                    <td><StatusBadge tone={p.state === 'approved' ? 'success' : p.state === 'rejected' ? 'danger' : 'warning'}>{p.state}</StatusBadge> {p.reviewer_role ?? ''}</td>
+                    <td><StatusBadge tone={p.state === 'approved' ? 'success' : p.state === 'rejected' ? 'danger' : 'neutral'}>{p.state}</StatusBadge></td>
                     <td>
                       <div className="row-wrap">
-                        <button type="button" className="button button--small button--sage" onClick={() => void reviewSavedPlan(p, 'approved')}>Approve</button>
-                        <button type="button" className="button button--small button--secondary" onClick={() => void reviewSavedPlan(p, 'deferred')}>Defer</button>
-                        <button type="button" className="button button--small button--danger" onClick={() => void reviewSavedPlan(p, 'rejected')}>Reject</button>
+                        <button type="button" className="button button--small button--secondary" onClick={() => void reviewSavedPlan(p, 'approved')}>Approve</button>
+                        <button type="button" className="button button--small button--ghost" onClick={() => void reviewSavedPlan(p, 'rejected')}>Reject</button>
                       </div>
                     </td>
                   </tr>
@@ -346,6 +231,52 @@ export function PlanningPage() {
           </div>
         </section>
       )}
+
+      <details className="disclosure">
+        <summary className="disclosure__summary">Advanced options</summary>
+        <div className="disclosure__body stack">
+          <div className="form__row">
+            <div className="form__field"><label className="form__label" htmlFor="pl-reserve">Reserve (INR)</label><input id="pl-reserve" type="number" min="0" className="input" value={reserve} onChange={(e) => setReserve(e.target.value)} /></div>
+            <div className="form__field"><label className="form__label" htmlFor="pl-horizon">Planning horizon (years)</label><input id="pl-horizon" type="number" min="1" className="input" value={horizon} onChange={(e) => setHorizon(e.target.value)} /></div>
+            <div className="form__field"><label className="form__label" htmlFor="pl-mand">Mandatory sites</label><input id="pl-mand" className="input" value={mandatory} onChange={(e) => setMandatory(e.target.value)} placeholder="comma-separated" /></div>
+          </div>
+
+          {options.length > 0 && (
+            <div className="table-wrap">
+              <table className="table">
+                <thead><tr><th>Code</th><th>Site</th><th>Intervention</th><th>Cost</th></tr></thead>
+                <tbody>
+                  {options.map((o) => (
+                    <tr key={o.id}>
+                      <td><strong>{o.code}</strong></td>
+                      <td>{o.site_code}</td>
+                      <td>{o.name}</td>
+                      <td>{formatINR(o.upfront_inr + (Math.max(1, Number(horizon) || 1)) * o.annual_inr)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {activeSite && (
+            <form className="form" onSubmit={addOption}>
+              <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Add intervention quote ({activeSite.name})</h4>
+              <div className="form__row">
+                <input className="input" aria-label="Code" placeholder="Code" value={newCode} onChange={(e) => setNewCode(e.target.value)} required />
+                <input className="input" aria-label="Name" placeholder="Description" value={newName} onChange={(e) => setNewName(e.target.value)} required />
+              </div>
+              <div className="form__row">
+                <input type="number" min="0" className="input" aria-label="Upfront cost" placeholder="Upfront (INR)" value={newUpfront} onChange={(e) => setNewUpfront(e.target.value)} required />
+                <input type="number" min="0" className="input" aria-label="Annual cost" placeholder="Annual (INR)" value={newAnnual} onChange={(e) => setNewAnnual(e.target.value)} />
+                <input type="number" min="0" className="input" aria-label="Low priority" placeholder="Priority min" value={newLow} onChange={(e) => setNewLow(e.target.value)} />
+                <input type="number" min="0" className="input" aria-label="High priority" placeholder="Priority max" value={newHigh} onChange={(e) => setNewHigh(e.target.value)} />
+              </div>
+              <div><button type="submit" className="button button--secondary button--small">Add option</button></div>
+            </form>
+          )}
+        </div>
+      </details>
     </div>
   );
 }

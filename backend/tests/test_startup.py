@@ -71,6 +71,7 @@ def test_settings_defaults_are_safe_and_project_relative(tmp_path: Path) -> None
     s = load_settings(env={}, project_root=tmp_path)
     assert s.host == "127.0.0.1"
     assert s.port == 8000
+    assert s.enable_demo_seed is False
     assert s.runtime_dir == (tmp_path / "runtime").resolve()
     assert s.database_path == (tmp_path / "runtime" / "db" / "rural_sight.db").resolve()
     assert s.display_timezone == "Asia/Kolkata"

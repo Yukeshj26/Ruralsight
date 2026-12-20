@@ -99,7 +99,7 @@ export function DiagnosticsPage() {
     <div className="page">
       <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.75rem' }}>
         <h1 className="page__title" style={{ marginBottom: 0 }}>
-          Settings &amp; <span className="title-accent">diagnostics</span>
+          Diagnostics
         </h1>
         <div className="row-wrap">
           <button type="button" className="button button--secondary button--small" disabled={loading} onClick={() => void load()}>

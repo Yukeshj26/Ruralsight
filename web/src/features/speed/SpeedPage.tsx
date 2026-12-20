@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiDelete, apiGet, apiPost, apiUpload } from '../../api/client';
-import { useShell } from '../../app/Shell';
 import type { Project, ResultEnvelope, Site } from '../../api/types';
+import { useShell } from '../../app/Shell';
 import { EmptyState } from '../../components/EmptyState';
 import { StatusBadge } from '../../components/StatusBadge';
 import { CalibrationEditor, type CalibrationData } from './CalibrationEditor';
@@ -20,16 +20,13 @@ interface VideoJob {
   video_width?: number | null;
   video_height?: number | null;
   video_error?: string | null;
-  active_worker_job_id?: string | null;
   progress_pct?: number;
-  worker_status?: string | null;
   model_available?: boolean;
   inference_completed?: boolean;
   result_provenance?: string | null;
   calibration_valid?: boolean;
   calibration?: CalibrationData | null;
   error_message?: string | null;
-  source?: string;
   result: {
     mode_label: string;
     result_provenance?: string;
@@ -90,49 +87,17 @@ interface FleetSummary {
   limitations?: string;
 }
 
-interface TimingDraft {
-  jobLabel: string;
-  dM: string;
-  dErr: string;
-  tErr: string;
-  targetKmh: string;
-  timingSource: string;
-  eventsJson: string;
-}
-
-const DEMO_TIMING_DRAFT: TimingDraft = {
-  jobLabel: 'Manual timing batch (DEMO)',
-  dM: '20',
-  dErr: '0.2',
-  tErr: '0.04',
-  targetKmh: '40',
-  timingSource: 'manual crossing timestamps (DEMO example)',
-  eventsJson: '[{"id":"E1","entry_ms":0,"exit_ms":1600},{"id":"E2","entry_ms":3000,"exit_ms":5400}]',
-};
-
-const EMPTY_FIELD_DRAFT: TimingDraft = {
-  jobLabel: '',
-  dM: '',
-  dErr: '',
-  tErr: '',
-  targetKmh: '',
-  timingSource: '',
-  eventsJson: '',
-};
-
-const draftStore = new Map<string, TimingDraft>();
-
 function parseRequiredPositive(raw: string, label: string): number {
   const trimmed = raw.trim();
-  if (trimmed === '') throw new Error(`${label} is required (blank is never treated as zero).`);
+  if (trimmed === '') throw new Error(`${label} is required.`);
   const n = Number(trimmed);
-  if (!Number.isFinite(n) || n <= 0) throw new Error(`${label} must be a positive number.`);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`${label} must be positive.`);
   return n;
 }
 
 function parseRequiredNonNegative(raw: string, label: string): number {
   const trimmed = raw.trim();
-  if (trimmed === '') throw new Error(`${label} is required (blank is never treated as zero).`);
+  if (trimmed === '') throw new Error(`${label} is required.`);
   const n = Number(trimmed);
   if (!Number.isFinite(n) || n < 0) throw new Error(`${label} must be zero or positive.`);
   return n;
@@ -142,7 +107,7 @@ function parseOptionalPositive(raw: string, label: string): number | null {
   const trimmed = raw.trim();
   if (trimmed === '') return null;
   const n = Number(trimmed);
-  if (!Number.isFinite(n) || n <= 0) throw new Error(`${label} must be a positive number when entered.`);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`${label} must be positive.`);
   return n;
 }
 
@@ -150,88 +115,56 @@ export function SpeedPage({ initialTab = 'video' }: { initialTab?: 'video' | 'fl
   const { activeProject, activeSite } = useShell();
   if (!activeProject) {
     return (
-      <div className="page">
-        <h1 className="page__title">
-          Speed <span className="title-accent">analysis</span>
-        </h1>
-        <EmptyState
-          title="Select or create a project first"
-          body="Speed inputs stay deferred until project mode (DEMO or FIELD) is known so synthetic examples never appear in FIELD."
-          action={<Link className="button button--primary" to="/projects">Go to Projects</Link>}
-        />
-      </div>
+      <EmptyState
+        title="No projects available"
+        body="Create a project to analyze road videos or journeys."
+        action={<Link className="button button--primary" to="/settings">Create a project</Link>}
+      />
     );
   }
-  return (
-    <SpeedEditor
-      key={`${activeProject.id}:${activeProject.mode}`}
-      project={activeProject}
-      site={activeSite}
-      initialTab={initialTab}
-    />
-  );
+  return <SpeedEditor key={activeProject.id} project={activeProject} site={activeSite} mode={initialTab} />;
 }
 
 function SpeedEditor({
   project,
   site,
-  initialTab,
+  mode,
 }: {
   project: Project;
   site: Site | null;
-  initialTab: 'video' | 'fleet';
+  mode: 'video' | 'fleet';
 }) {
-  const draftKey = `${project.id}:${site?.id ?? 'none'}`;
-  const defaultDraft = project.mode === 'DEMO' ? DEMO_TIMING_DRAFT : EMPTY_FIELD_DRAFT;
-  const initialDraft = draftStore.get(draftKey) ?? defaultDraft;
-
-  const [tab, setTab] = useState<'video' | 'fleet'>(initialTab);
+  const { sites, selectSite } = useShell();
   const [modelStatus, setModelStatus] = useState<ModelStatus | null>(null);
   const [jobs, setJobs] = useState<VideoJob[]>([]);
   const [fleet, setFleet] = useState<FleetSummary | null>(null);
 
-  const [jobLabel, setJobLabel] = useState(initialDraft.jobLabel);
-  const [dM, setDM] = useState(initialDraft.dM);
-  const [dErr, setDErr] = useState(initialDraft.dErr);
-  const [tErr, setTErr] = useState(initialDraft.tErr);
-  const [targetKmh, setTargetKmh] = useState(initialDraft.targetKmh);
-  const [timingSource, setTimingSource] = useState(initialDraft.timingSource);
-  const [eventsJson, setEventsJson] = useState(initialDraft.eventsJson);
-  const [videoMsg, setVideoMsg] = useState<string | null>(null);
-  const [videoErr, setVideoErr] = useState<string | null>(null);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [recordingCam, setRecordingCam] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [calibratingJobId, setCalibratingJobId] = useState<string | null>(null);
 
+  // Advanced manual timing inputs (collapsed by default, no pre-filled demo values)
+  const [jobLabel, setJobLabel] = useState('');
+  const [dM, setDM] = useState('');
+  const [dErr, setDErr] = useState('');
+  const [tErr, setTErr] = useState('');
+  const [targetKmh, setTargetKmh] = useState('');
+  const [timingSource, setTimingSource] = useState('');
+  const [eventsJson, setEventsJson] = useState('');
+
+  // Optional bus GPS state
   const [csvText, setCsvText] = useState('');
   const [fleetDir, setFleetDir] = useState<'inbound' | 'outbound'>('inbound');
   const [bandMode, setBandMode] = useState<'all' | 'overnight'>('all');
   const [fleetMsg, setFleetMsg] = useState<string | null>(null);
 
-  const [videoFile, setVideoFile] = useState<File | null>(null);
-  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
-  const [recordingCam, setRecordingCam] = useState(false);
-  const [camMsg, setCamMsg] = useState<string | null>(null);
-  const [calibratingJobId, setCalibratingJobId] = useState<string | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const previewUrlRef = useRef<string | null>(null);
-  const videoReqEpoch = useRef(0);
-  const fleetReqEpoch = useRef(0);
-
-  // Persist unsaved timing draft strictly under its original project:site key.
-  useEffect(() => {
-    draftStore.set(draftKey, { jobLabel, dM, dErr, tErr, targetKmh, timingSource, eventsJson });
-  }, [draftKey, jobLabel, dM, dErr, tErr, targetKmh, timingSource, eventsJson]);
-
-  // Reload draft when active site changes within the same project.
-  useEffect(() => {
-    const saved = draftStore.get(draftKey) ?? (project.mode === 'DEMO' ? DEMO_TIMING_DRAFT : EMPTY_FIELD_DRAFT);
-    setJobLabel(saved.jobLabel);
-    setDM(saved.dM);
-    setDErr(saved.dErr);
-    setTErr(saved.tErr);
-    setTargetKmh(saved.targetKmh);
-    setTimingSource(saved.timingSource);
-    setEventsJson(saved.eventsJson);
-  }, [draftKey, project.mode]);
 
   const stopCameraTracks = useCallback(() => {
     mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
@@ -248,17 +181,16 @@ function SpeedEditor({
     setVideoPreviewUrl(null);
   }, []);
 
-  useEffect(
-    () => () => {
-      stopCameraTracks();
-      revokePreviewUrl();
-    },
-    [stopCameraTracks, revokePreviewUrl],
-  );
+  useEffect(() => () => {
+    stopCameraTracks();
+    revokePreviewUrl();
+  }, [stopCameraTracks, revokePreviewUrl]);
 
   const selectClipFile = (file: File | null) => {
     revokePreviewUrl();
     setVideoFile(file);
+    setStatusMsg(null);
+    setErrorMsg(null);
     if (file) {
       const url = URL.createObjectURL(file);
       previewUrlRef.current = url;
@@ -266,10 +198,42 @@ function SpeedEditor({
     }
   };
 
-  const startStationaryRecording = async () => {
-    setCamMsg(null);
+  const loadVideo = useCallback(() => {
+    apiGet<ModelStatus>(`/projects/${project.id}/video/model-status`).then(setModelStatus).catch(() => {});
+    apiGet<ResultEnvelope<VideoJob[]>>(`/projects/${project.id}/video/jobs`)
+      .then((r) => setJobs(r.data))
+      .catch(() => setJobs([]));
+  }, [project.id]);
+
+  const loadFleet = useCallback(() => {
+    const params = new URLSearchParams();
+    if (site) params.set('site_id', site.id);
+    params.set('direction', fleetDir);
+    if (bandMode === 'overnight') {
+      params.set('band_start_ist', '22');
+      params.set('band_end_ist', '2');
+    }
+    apiGet<ResultEnvelope<FleetSummary>>(`/projects/${project.id}/fleet/summary?${params.toString()}`)
+      .then((r) => setFleet(r.data))
+      .catch(() => setFleet(null));
+  }, [project.id, site, fleetDir, bandMode]);
+
+  useEffect(() => {
+    if (mode === 'video') loadVideo();
+    else loadFleet();
+  }, [mode, loadVideo, loadFleet]);
+
+  useEffect(() => {
+    const active = jobs.some((j) => j.status === 'queued' || j.status === 'running');
+    if (!active) return;
+    const id = window.setInterval(() => loadVideo(), 1500);
+    return () => window.clearInterval(id);
+  }, [jobs, loadVideo]);
+
+  const startRecording = async () => {
+    setErrorMsg(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setCamMsg('Camera recording unsupported on this browser. Transfer a local video file and use Choose video file.');
+      setErrorMsg('Camera recording is unavailable on this browser. Upload a video file instead.');
       return;
     }
     try {
@@ -284,125 +248,62 @@ function SpeedEditor({
       rec.onstop = () => {
         const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
         const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
-        selectClipFile(new File([blob], `stationary-clip.${ext}`, { type: blob.type }));
-        setCamMsg('Recording stopped and ready for review before upload (audio off).');
+        selectClipFile(new File([blob], `road-video.${ext}`, { type: blob.type }));
         stopCameraTracks();
       };
       rec.start();
       setRecordingCam(true);
-      setCamMsg('Recording stationary camera video (audio OFF). Keep phone mounted safely off traffic.');
     } catch {
       stopCameraTracks();
-      setCamMsg('Camera permission denied or unavailable. Use Choose video file instead.');
+      setErrorMsg('Camera permission denied.');
     }
   };
 
-  const loadVideo = useCallback(() => {
-    const epoch = ++videoReqEpoch.current;
-    apiGet<ModelStatus>(`/projects/${project.id}/video/model-status`)
-      .then((res) => {
-        if (epoch === videoReqEpoch.current) setModelStatus(res);
-      })
-      .catch(() => {});
-    apiGet<ResultEnvelope<VideoJob[]>>(`/projects/${project.id}/video/jobs`)
-      .then((r) => {
-        if (epoch === videoReqEpoch.current) setJobs(r.data);
-      })
-      .catch(() => {
-        if (epoch === videoReqEpoch.current) setJobs([]);
-      });
-  }, [project.id]);
-
-  const loadFleet = useCallback(() => {
-    const epoch = ++fleetReqEpoch.current;
-    const params = new URLSearchParams();
-    if (site) params.set('site_id', site.id);
-    params.set('direction', fleetDir);
-    if (bandMode === 'overnight') {
-      params.set('band_start_ist', '22');
-      params.set('band_end_ist', '2');
-    }
-    apiGet<ResultEnvelope<FleetSummary>>(`/projects/${project.id}/fleet/summary?${params.toString()}`)
-      .then((r) => {
-        if (epoch === fleetReqEpoch.current) setFleet(r.data);
-      })
-      .catch(() => {
-        if (epoch === fleetReqEpoch.current) setFleet(null);
-      });
-  }, [project.id, site, fleetDir, bandMode]);
-
-  useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
-
-  useEffect(() => {
-    loadVideo();
-    loadFleet();
-  }, [loadVideo, loadFleet]);
-
-  // Poll real worker progress only while a video job is queued or running.
-  useEffect(() => {
-    const active = jobs.some((j) => j.status === 'queued' || j.status === 'running');
-    if (!active) return;
-    const t = window.setInterval(() => loadVideo(), 1500);
-    return () => window.clearInterval(t);
-  }, [jobs, loadVideo]);
-
-  const uploadVideoClip = async () => {
+  const uploadVideo = async () => {
     if (!site || !videoFile) return;
-    setCamMsg(null);
-    let parsedTarget: number | null = null;
+    setUploading(true);
+    setStatusMsg(null);
+    setErrorMsg(null);
     try {
-      parsedTarget = parseOptionalPositive(targetKmh, 'Planning target (km/h)');
-    } catch (err) {
-      setCamMsg(err instanceof Error ? err.message : 'Invalid planning target.');
-      return;
-    }
-    try {
+      const parsedTarget = parseOptionalPositive(targetKmh, 'Target speed');
       const job = await apiPost<{ id: string }>(`/projects/${project.id}/video/jobs`, {
         site_id: site.id,
-        label: `Video clip: ${videoFile.name}`,
+        label: videoFile.name,
         source_mode: 'video_file',
         condition: 'day',
         direction: 'inbound',
         target_kmh: parsedTarget,
         origin: project.mode === 'FIELD' ? 'measured' : 'simulated',
-        source: timingSource.trim() || 'local stationary video upload',
+        source: 'local road video upload',
       });
       const fd = new FormData();
       fd.append('file', videoFile);
-      const uploaded = await apiUpload<VideoJob>(`/projects/${project.id}/video/jobs/${job.id}/upload`, fd);
-      setCamMsg(
-        uploaded.model_available
-          ? 'Video saved privately outside web/dist. Add two-line calibration before running analysis.'
-          : 'Video saved privately outside web/dist. AI inference stays disabled until verified local weights and CPU vision dependencies are installed.',
-      );
+      await apiUpload<VideoJob>(`/projects/${project.id}/video/jobs/${job.id}/upload`, fd);
+      setStatusMsg('Video uploaded. Calibrate two lines to measure speeds.');
       selectClipFile(null);
       loadVideo();
     } catch (err) {
-      setCamMsg(err instanceof Error ? err.message : 'Video upload failed.');
+      setErrorMsg(err instanceof Error ? err.message : 'Video cannot be processed.');
+    } finally {
+      setUploading(false);
     }
   };
 
   const runTimingBatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!site) return;
-    setVideoMsg(null);
-    setVideoErr(null);
+    setStatusMsg(null);
+    setErrorMsg(null);
     try {
       const labelTrim = jobLabel.trim();
-      if (!labelTrim) throw new Error('Enter a batch label.');
       const sourceTrim = timingSource.trim();
-      if (!sourceTrim) throw new Error('Enter a measurement source before saving.');
-      const distanceVal = parseRequiredPositive(dM, 'Distance d (m)');
-      const dErrVal = parseRequiredNonNegative(dErr, 'Distance error e (m)');
-      const tErrVal = parseRequiredNonNegative(tErr, 'Time error u (s)');
-      const targetVal = parseOptionalPositive(targetKmh, 'Planning target (km/h)');
-      if (!eventsJson.trim()) throw new Error('Enter crossing timing events JSON array.');
+      if (!labelTrim || !sourceTrim) throw new Error('Enter label and measurement source.');
       const parsed = JSON.parse(eventsJson);
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        throw new Error('Timing events JSON must be a non-empty array of crossing events.');
-      }
+      if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('Enter valid crossing events JSON.');
+      const distanceVal = parseRequiredPositive(dM, 'Distance (m)');
+      const dErrVal = parseRequiredNonNegative(dErr, 'Distance error (m)');
+      const tErrVal = parseRequiredNonNegative(tErr, 'Time error (s)');
+      const targetVal = parseOptionalPositive(targetKmh, 'Target speed');
 
       const job = await apiPost<{ id: string }>(`/projects/${project.id}/video/jobs`, {
         site_id: site.id,
@@ -422,12 +323,22 @@ function SpeedEditor({
         source: sourceTrim,
         events: parsed,
       });
-      setVideoMsg(
-        `Timing calculation job "${labelTrim}" saved (manual timing only — never claims AI execution).`,
-      );
+      setStatusMsg('Manual timing saved.');
       loadVideo();
     } catch (error) {
-      setVideoErr(error instanceof Error ? error.message : 'Timing submission failed.');
+      setErrorMsg(error instanceof Error ? error.message : 'Invalid timing input.');
+    }
+  };
+
+  const handleAnalyze = async (jobId: string) => {
+    setStatusMsg(null);
+    setErrorMsg(null);
+    try {
+      await apiPost(`/projects/${project.id}/video/jobs/${jobId}/analyze`, {});
+      setStatusMsg('Analysis started.');
+      loadVideo();
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Analysis unavailable.');
     }
   };
 
@@ -446,19 +357,6 @@ function SpeedEditor({
     loadVideo();
   };
 
-  const handleRunAnalyze = async (jobId: string) => {
-    setVideoMsg(null);
-    setVideoErr(null);
-    try {
-      await apiPost(`/projects/${project.id}/video/jobs/${jobId}/analyze`, {});
-      setVideoMsg('Started local pixel inference job.');
-      loadVideo();
-    } catch (error) {
-      setVideoErr(error instanceof Error ? error.message : 'Analysis unavailable.');
-      loadVideo();
-    }
-  };
-
   const importFleet = async () => {
     if (!csvText.trim()) return;
     setFleetMsg(null);
@@ -467,324 +365,306 @@ function SpeedEditor({
         `/projects/${project.id}/fleet/imports/commit`,
         { csv_content: csvText, source: 'manual CSV upload', speed_unit: 'km/h' },
       );
-      setFleetMsg(`Imported ${res.accepted_count} valid ping(s); excluded ${res.excluded_count}.`);
+      setFleetMsg(`Imported ${res.accepted_count} record(s); excluded ${res.excluded_count}.`);
       setCsvText('');
       loadFleet();
     } catch (e) {
-      setFleetMsg(e instanceof Error ? e.message : 'Fleet import failed.');
-    }
-  };
-
-  const generateDemoFleet = async () => {
-    if (project.mode !== 'DEMO') return;
-    setFleetMsg(null);
-    try {
-      const gen = await apiPost<{ csv_content: string }>(`/projects/${project.id}/fleet/synthetic/generate?trips=25&seed=7`, {});
-      setCsvText(gen.csv_content);
-      setFleetMsg('Generated 25 synthetic DEMO trips in box below (click Import CSV to ingest).');
-    } catch (e) {
-      setFleetMsg(e instanceof Error ? e.message : 'Generator allowed in DEMO mode only.');
+      setFleetMsg(e instanceof Error ? e.message : 'Import failed.');
     }
   };
 
   const purgeRawTraces = async () => {
-    if (!window.confirm('Delete all stored raw bus GPS pings and ephemeral trip tokens in this project?')) return;
+    if (!window.confirm('Delete all stored raw bus GPS traces in this project?')) return;
     const res = await apiDelete<{ purged_pings: number }>(`/projects/${project.id}/fleet/raw-traces`);
-    setFleetMsg(`Purged ${res.purged_pings} raw ping(s) and ephemeral tokens.`);
+    setFleetMsg(`Removed ${res.purged_pings} record(s).`);
     loadFleet();
   };
 
-  return (
-    <div className="page">
-      <h1 className="page__title">
-        Speed <span className="title-accent">analysis</span>
-      </h1>
-      <p className="page__lead">
-        Optional speed evidence kept strictly separate by method: manual video timing, local AI video tracking,
-        bus GPS pings, and consented phone journeys. Planning targets are optional and distinct from verified legal limits.
-      </p>
+  if (mode === 'fleet') {
+    return (
+      <div className="stack">
+        <JourneyRecorder projectId={project.id} />
 
-      <div className="tabs" role="tablist" aria-label="Speed evidence source">
-        <button type="button" role="tab" aria-selected={tab === 'video'} className="tab" onClick={() => setTab('video')}>
-          Phone video (timing &amp; detector)
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'fleet'} className="tab" onClick={() => setTab('fleet')}>
-          Bus data (optional GPS)
-        </button>
+        <section className="card">
+          <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+            <h2 className="card__title" style={{ marginBottom: 0 }}>Bus GPS summary</h2>
+            <div className="row-wrap">
+              <select className="select" aria-label="Direction" style={{ width: 'auto', minHeight: '2.2rem' }} value={fleetDir} onChange={(e) => setFleetDir(e.target.value as 'inbound' | 'outbound')}>
+                <option value="inbound">Inbound</option>
+                <option value="outbound">Outbound</option>
+              </select>
+              <select className="select" aria-label="Time band" style={{ width: 'auto', minHeight: '2.2rem' }} value={bandMode} onChange={(e) => setBandMode(e.target.value as 'all' | 'overnight')}>
+                <option value="all">All hours</option>
+                <option value="overnight">Night (22:00–02:00)</option>
+              </select>
+            </div>
+          </div>
+
+          {fleet?.no_gps_data || !fleet?.filtered ? (
+            <p className="muted" style={{ margin: 0 }}>No bus GPS data imported yet.</p>
+          ) : (
+            <div className="stack" style={{ gap: '0.75rem' }}>
+              {fleet.filtered.insufficient && (
+                <div className="notice notice--warning" style={{ marginBottom: 0 }}>
+                  Insufficient data (fewer than {fleet.trip_minimum ?? 20} matched trips).
+                </div>
+              )}
+              <div className="table-wrap">
+                <table className="table">
+                  <tbody>
+                    <tr><td>Matched trips</td><td><strong>{fleet.filtered.matched_trips}</strong></td></tr>
+                    <tr><td>Approach median</td><td>{fleet.filtered.approach_median_kmh !== null ? `${fleet.filtered.approach_median_kmh.toFixed(1)} km/h` : '—'}</td></tr>
+                    <tr><td>Village core median</td><td>{fleet.filtered.core_median_kmh !== null ? `${fleet.filtered.core_median_kmh.toFixed(1)} km/h` : '—'}</td></tr>
+                    <tr><td>Speed difference</td><td>{fleet.filtered.gap_kmh !== null ? `${fleet.filtered.gap_kmh.toFixed(1)} km/h` : '—'}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              {fleet.limitations && <p className="muted" style={{ fontSize: '0.84rem', margin: 0 }}>{fleet.limitations}</p>}
+            </div>
+          )}
+        </section>
+
+        <details className="disclosure">
+          <summary className="disclosure__summary">Import bus GPS CSV</summary>
+          <div className="disclosure__body stack">
+            {fleetMsg && <div className="notice notice--info" style={{ marginBottom: 0 }}>{fleetMsg}</div>}
+            <textarea
+              className="textarea mono"
+              aria-label="Bus GPS CSV"
+              placeholder="ping_id,trip_token,time_utc,direction,chainage_m,speed_kmh,stop_distance_m,quality"
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+            />
+            <div className="row-wrap">
+              <button type="button" className="button button--primary button--small" onClick={() => void importFleet()}>Import CSV</button>
+              <button type="button" className="button button--danger button--small" onClick={() => void purgeRawTraces()}>Delete raw traces</button>
+            </div>
+          </div>
+        </details>
       </div>
+    );
+  }
 
-      {tab === 'video' ? (
-        <div className="stack">
-          <section className="card card--sand">
+  return (
+    <div className="stack">
+      {statusMsg && <div className="notice notice--success" role="status">{statusMsg}</div>}
+      {errorMsg && <div className="notice notice--error" role="alert">{errorMsg}</div>}
+
+      <section className="card stack">
+        <div>
+          <h2 className="card__title" style={{ marginBottom: '0.25rem' }}>Vehicle analysis</h2>
+          <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
+            Upload or record a stationary road video. Calibrate two measured lines to calculate speeds.
+          </p>
+        </div>
+
+        {sites.length > 0 ? (
+          <div className="form__field" style={{ maxWidth: '24rem' }}>
+            <label className="form__label" htmlFor="vid-site">Location</label>
+            <select
+              id="vid-site"
+              className="select"
+              value={site?.id ?? ''}
+              onChange={(e) => selectSite(e.target.value)}
+            >
+              {sites.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <p className="muted" style={{ margin: 0 }}>
+            Add a location on the <Link to="/map">Map</Link> first.
+          </p>
+        )}
+
+        <div className="row-wrap">
+          <label className="button button--primary" style={{ cursor: 'pointer' }}>
+            Upload video
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime"
+              hidden
+              onChange={(e) => selectClipFile(e.target.files?.[0] ?? null)}
+            />
+          </label>
+          {!recordingCam ? (
+            <button type="button" className="button button--secondary" onClick={() => void startRecording()}>
+              Record video
+            </button>
+          ) : (
+            <button type="button" className="button button--danger" onClick={() => recorderRef.current?.stop()}>
+              Stop recording
+            </button>
+          )}
+        </div>
+
+        {videoPreviewUrl && videoFile && (
+          <div className="stack" style={{ gap: '0.75rem' }}>
+            <video src={videoPreviewUrl} controls style={{ width: '100%', maxHeight: '18rem', borderRadius: '12px', background: '#111' }} />
+            <div className="row-wrap">
+              <button
+                type="button"
+                className="button button--primary"
+                disabled={!site || uploading}
+                onClick={() => void uploadVideo()}
+              >
+                {uploading ? 'Uploading…' : 'Upload and prepare'}
+              </button>
+              <button type="button" className="button button--ghost" onClick={() => selectClipFile(null)}>
+                Remove
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {jobs.length === 0 ? (
+        <EmptyState
+          title="No videos uploaded"
+          body="Upload a road video to begin."
+        />
+      ) : (
+        jobs.map((job) => (
+          <section key={job.id} className="card stack">
             <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
               <div>
-                <h2 className="card__title" style={{ marginBottom: '0.2rem' }}>Local vehicle detector status</h2>
-                <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>{modelStatus?.status_message ?? 'Checking local model manifest…'}</p>
+                <h3 style={{ margin: 0, fontSize: '1.1rem' }}>{job.label}</h3>
+                <span className="muted" style={{ fontSize: '0.82rem' }}>
+                  {job.source_mode === 'timing_only' ? 'Manual timing' : 'Video analysis'}
+                  {job.target_kmh !== null ? ` · Target ${job.target_kmh} km/h` : ''}
+                </span>
               </div>
-              <StatusBadge tone={modelStatus?.ai_inference_available ? 'success' : 'warning'}>
-                {modelStatus?.ai_inference_available ? 'AI weights ready' : 'Weights unavailable — timing only'}
-              </StatusBadge>
-            </div>
-            <p className="muted" style={{ fontSize: '0.82rem', marginTop: '0.5rem', marginBottom: 0 }}>
-              Detector ready: <strong>{modelStatus?.ai_inference_available ? 'Yes' : 'No'}</strong>
-              {modelStatus?.active_model && <> · Model: <strong>{modelStatus.active_model}</strong> (SHA-256 {modelStatus.model_checksum_valid ? 'verified' : 'invalid'})</>} ·
-              Vision Python: <strong>{modelStatus?.vision_python_version ?? (modelStatus?.vision_environment_available ? 'active' : 'unavailable')}</strong> ·
-              OpenCV: <strong>{modelStatus?.opencv_installed ? 'Yes' : 'No'}</strong> ·
-              PyTorch: <strong>{modelStatus?.pytorch_available ? 'Yes' : 'No'}</strong> ·
-              YOLO: <strong>{modelStatus?.ultralytics_installed ? 'Yes' : 'No'}</strong> ·
-              ByteTrack: <strong>{modelStatus?.bytetrack_available ? 'Yes' : 'No'}</strong> ·
-              PyAV: <strong>{modelStatus?.pyav_installed ? 'Yes' : 'No'}</strong> ·
-              Plate OCR disabled.
-            </p>
-            {modelStatus?.opencv_conflict_warning && (
-              <div className="notice notice--warning" style={{ marginTop: '0.5rem', marginBottom: 0 }}>{modelStatus.opencv_conflict_warning}</div>
-            )}
-            <div className="row-wrap" style={{ marginTop: '0.75rem' }}>
-              {!recordingCam ? (
-                <button type="button" className="button button--secondary button--small" onClick={() => void startStationaryRecording()}>
-                  Record stationary video (audio off)
-                </button>
-              ) : (
-                <button type="button" className="button button--danger button--small" onClick={() => recorderRef.current?.stop()}>
-                  Stop recording
-                </button>
-              )}
-              <label className="button button--secondary button--small" style={{ cursor: 'pointer' }}>
-                Choose video file (.mp4/.webm)
-                <input type="file" accept="video/mp4,video/webm,video/quicktime" hidden onChange={(e) => selectClipFile(e.target.files?.[0] ?? null)} />
-              </label>
-              {videoFile && (
-                <>
-                  <button type="button" className="button button--primary button--small" disabled={!site} onClick={() => void uploadVideoClip()}>
-                    Upload {videoFile.name}
+              <div className="row-wrap">
+                <StatusBadge tone={job.status === 'completed' ? 'success' : job.status === 'failed' ? 'danger' : 'warning'}>
+                  {job.status}{(job.status === 'running' || job.status === 'queued') ? ` ${job.progress_pct ?? 0}%` : ''}
+                </StatusBadge>
+                {job.source_mode === 'video_file' && job.has_uploaded_video && (
+                  <button
+                    type="button"
+                    className="button button--secondary button--small"
+                    onClick={() => setCalibratingJobId(calibratingJobId === job.id ? null : job.id)}
+                  >
+                    {job.calibration_valid ? 'Edit calibration' : 'Calibrate'}
                   </button>
-                  <button type="button" className="button button--ghost button--small" onClick={() => selectClipFile(null)}>
-                    Clear clip
+                )}
+                {job.source_mode === 'video_file' && (
+                  <button
+                    type="button"
+                    className="button button--primary button--small"
+                    disabled={!job.model_available || !job.has_uploaded_video || !job.calibration_valid || job.status === 'running' || job.status === 'queued'}
+                    onClick={() => void handleAnalyze(job.id)}
+                  >
+                    Analyze vehicles
                   </button>
-                </>
-              )}
+                )}
+                {(job.status === 'running' || job.status === 'queued') && (
+                  <button type="button" className="button button--secondary button--small" onClick={() => void handleCancelJob(job.id)}>Cancel</button>
+                )}
+                {(job.status === 'cancelled' || job.status === 'failed' || job.status === 'interrupted') && (
+                  <button type="button" className="button button--secondary button--small" onClick={() => void handleRetryJob(job.id)}>Retry</button>
+                )}
+                <button type="button" className="button button--ghost button--small" onClick={() => void handleDeleteJob(job.id)}>Delete</button>
+              </div>
             </div>
-            {videoPreviewUrl && (
-              <video src={videoPreviewUrl} controls style={{ maxWidth: '100%', maxHeight: '14rem', marginTop: '0.6rem', borderRadius: '10px' }} />
-            )}
-            {camMsg && <div className="notice notice--info" style={{ marginTop: '0.6rem', marginBottom: 0 }}>{camMsg}</div>}
-          </section>
 
-          <section className="card">
-            <h2 className="card__title">Create timing calculation batch (non-AI manual path)</h2>
-            {videoMsg && <div className="notice notice--success">{videoMsg}</div>}
-            {videoErr && <div className="notice notice--error">{videoErr}</div>}
-            <form className="form" onSubmit={runTimingBatch}>
-              <div className="form__row">
-                <div className="form__field">
-                  <label className="form__label" htmlFor="tm-label">Label</label>
-                  <input id="tm-label" className="input" value={jobLabel} onChange={(e) => setJobLabel(e.target.value)} placeholder="e.g. Morning crossing check" required />
-                </div>
-                <div className="form__field">
-                  <label className="form__label" htmlFor="tm-source">Measurement source</label>
-                  <input id="tm-source" className="input" value={timingSource} onChange={(e) => setTimingSource(e.target.value)} placeholder="e.g. steel tape + video frame timestamps" required />
-                </div>
-              </div>
-              <div className="form__row">
-                <div className="form__field">
-                  <label className="form__label" htmlFor="tm-dist">Distance d (m)</label>
-                  <input id="tm-dist" type="number" step="0.1" className="input" value={dM} onChange={(e) => setDM(e.target.value)} placeholder="measured m" required />
-                </div>
-                <div className="form__field">
-                  <label className="form__label" htmlFor="tm-derr">Distance err e (m)</label>
-                  <input id="tm-derr" type="number" step="0.01" className="input" value={dErr} onChange={(e) => setDErr(e.target.value)} placeholder="e.g. 0.2" required />
-                </div>
-                <div className="form__field">
-                  <label className="form__label" htmlFor="tm-terr">Time err u (s)</label>
-                  <input id="tm-terr" type="number" step="0.01" className="input" value={tErr} onChange={(e) => setTErr(e.target.value)} placeholder="e.g. 0.04" required />
-                </div>
-                <div className="form__field">
-                  <label className="form__label" htmlFor="tm-target">Target (km/h)</label>
-                  <input id="tm-target" type="number" step="0.1" className="input" value={targetKmh} onChange={(e) => setTargetKmh(e.target.value)} placeholder="optional (not legal limit)" />
-                </div>
-              </div>
-              <textarea
-                className="textarea mono"
-                aria-label="Timing events JSON"
-                placeholder='[{"id":"V1","entry_ms":0,"exit_ms":1500}]'
-                value={eventsJson}
-                onChange={(e) => setEventsJson(e.target.value)}
+            {calibratingJobId === job.id && (
+              <CalibrationEditor
+                projectId={project.id}
+                jobId={job.id}
+                videoWidth={job.video_width ?? null}
+                videoHeight={job.video_height ?? null}
+                videoDurationS={job.video_duration_s ?? null}
+                initialCalibration={job.calibration ?? null}
+                onSaved={() => { setCalibratingJobId(null); loadVideo(); }}
+                onClose={() => setCalibratingJobId(null)}
               />
-              <div><button type="submit" className="button button--primary" disabled={!site}>Compute timing batch</button></div>
-            </form>
-          </section>
+            )}
 
-          {jobs.map((job) => (
-            <section key={job.id} className="card">
-              <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                <div>
-                  <h2 className="card__title" style={{ marginBottom: 0 }}>{job.label}</h2>
-                  <span className="muted" style={{ fontSize: '0.82rem' }}>
-                    Source mode: {job.source_mode} · Provenance: <strong>{job.result_provenance ?? 'none'}</strong> ·
-                    AI completed: <strong>{job.inference_completed ? 'Yes' : 'No'}</strong> ·
-                    Planning target (not legal limit): {job.target_kmh !== null ? `${job.target_kmh} km/h` : 'none (descriptive only)'}
-                  </span>
+            {(job.error_message || job.video_error) && (
+              <div className="notice notice--warning" style={{ marginBottom: 0 }}>{job.video_error || job.error_message}</div>
+            )}
+
+            {job.result && (
+              <>
+                <p style={{ margin: 0, fontSize: '0.94rem' }}>
+                  <strong>{job.result.valid_count}</strong> vehicle{job.result.valid_count === 1 ? '' : 's'} counted
+                  {job.result.summary.median_kmh !== null ? ` · Median ${job.result.summary.median_kmh.toFixed(1)} km/h` : ''}
+                  {job.result.rejected_count > 0 ? ` · ${job.result.rejected_count} rejected` : ''}
+                </p>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead><tr><th>ID</th><th>Time (s)</th><th>Speed (km/h)</th><th>Range</th><th>Status</th></tr></thead>
+                    <tbody>
+                      {job.result.accepted.map((a) => (
+                        <tr key={a.id}>
+                          <td><strong>{a.id}</strong></td>
+                          <td>{a.elapsed_s.toFixed(2)}</td>
+                          <td>{a.v_central_kmh.toFixed(1)}</td>
+                          <td className="muted">{a.v_low_kmh.toFixed(1)}–{a.v_high_kmh.toFixed(1)}</td>
+                          <td><StatusBadge tone={a.classification === 'above' ? 'danger' : a.classification === 'uncertain' ? 'warning' : 'success'}>{a.classification}</StatusBadge></td>
+                        </tr>
+                      ))}
+                      {job.result.rejected.map((r) => (
+                        <tr key={r.id}>
+                          <td>{r.id}</td>
+                          <td colSpan={3} className="muted">{r.reason}</td>
+                          <td><StatusBadge tone="neutral">rejected</StatusBadge></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
                 <div className="row-wrap">
-                  <StatusBadge tone={job.status === 'completed' ? 'success' : job.status === 'failed' ? 'danger' : 'warning'}>
-                    {job.status}{(job.status === 'running' || job.status === 'queued') ? ` ${job.progress_pct ?? 0}%` : ''}
-                  </StatusBadge>
-                  {job.source_mode === 'video_file' && job.has_uploaded_video && (
-                    <button
-                      type="button"
-                      className="button button--secondary button--small"
-                      onClick={() => setCalibratingJobId(calibratingJobId === job.id ? null : job.id)}
-                    >
-                      {job.calibration_valid ? 'Edit calibration' : 'Calibrate lines'}
-                    </button>
-                  )}
-                  {job.source_mode === 'video_file' && (
-                    <button
-                      type="button"
-                      className="button button--primary button--small"
-                      disabled={!job.model_available || !job.has_uploaded_video || !job.calibration_valid || job.status === 'running' || job.status === 'queued'}
-                      onClick={() => void handleRunAnalyze(job.id)}
-                    >
-                      Analyze video
-                    </button>
-                  )}
-                  {(job.status === 'running' || job.status === 'queued') && (
-                    <button type="button" className="button button--secondary button--small" onClick={() => void handleCancelJob(job.id)}>Cancel</button>
-                  )}
-                  {(job.status === 'cancelled' || job.status === 'failed' || job.status === 'interrupted') && (
-                    <button type="button" className="button button--secondary button--small" onClick={() => void handleRetryJob(job.id)}>Retry</button>
-                  )}
-                  <button type="button" className="button button--danger button--small" onClick={() => void handleDeleteJob(job.id)}>Delete</button>
+                  <Link className="button button--secondary button--small" to="/reports">Download report</Link>
                 </div>
-              </div>
-              {calibratingJobId === job.id && (
-                <CalibrationEditor
-                  projectId={project.id}
-                  jobId={job.id}
-                  videoWidth={job.video_width ?? null}
-                  videoHeight={job.video_height ?? null}
-                  videoDurationS={job.video_duration_s ?? null}
-                  initialCalibration={job.calibration ?? null}
-                  onSaved={() => { setCalibratingJobId(null); loadVideo(); }}
-                  onClose={() => setCalibratingJobId(null)}
-                />
-              )}
-              {job.video_validated && (
-                <p className="muted" style={{ fontSize: '0.8rem', marginTop: 0 }}>
-                  Decoded clip: {job.video_width}×{job.video_height}, {job.video_duration_s?.toFixed(2) ?? '—'} s
-                  {job.result?.decoded_frames ? ` · Analyzed ${job.result.decoded_frames} frames in ${job.result.processing_duration_s ?? '—'} s (${job.result.avg_fps_processed ?? '—'} fps CPU, mean conf ${job.result.mean_detection_confidence ?? '—'})` : ''}
-                </p>
-              )}
-              {(job.error_message || job.video_error) && (
-                <div className="notice notice--warning" style={{ marginBottom: '0.75rem' }}>{job.video_error || job.error_message}</div>
-              )}
-              {job.result && (
-                <>
-                  <div className="metrics-row">
-                    <div className="metric-tile"><div className="metric-tile__label">Valid passages</div><div className="metric-tile__value">{job.result.valid_count}</div></div>
-                    <div className="metric-tile"><div className="metric-tile__label">Rejected</div><div className="metric-tile__value">{job.result.rejected_count}</div></div>
-                    <div className="metric-tile"><div className="metric-tile__label">Median</div><div className="metric-tile__value">{job.result.summary.median_kmh?.toFixed(1) ?? '—'} km/h</div></div>
-                    <div className="metric-tile"><div className="metric-tile__label">Conservative share &gt; target</div><div className="metric-tile__value">{job.result.summary.conservative_share_range ? `${(job.result.summary.conservative_share_range[0] * 100).toFixed(0)}–${(job.result.summary.conservative_share_range[1] * 100).toFixed(0)}%` : '—'}</div></div>
-                  </div>
-                  <div className="table-wrap">
-                    <table className="table">
-                      <thead><tr><th>Event</th><th>Elapsed (s)</th><th>Central (km/h)</th><th>Sensitivity bounds</th><th>Classification</th></tr></thead>
-                      <tbody>
-                        {job.result.accepted.map((a) => (
-                          <tr key={a.id}>
-                            <td><strong>{a.id}</strong></td>
-                            <td>{a.elapsed_s.toFixed(2)}</td>
-                            <td>{a.v_central_kmh.toFixed(2)}</td>
-                            <td>[{a.v_low_kmh.toFixed(2)}, {a.v_high_kmh.toFixed(2)}]</td>
-                            <td><StatusBadge tone={a.classification === 'above' ? 'danger' : a.classification === 'uncertain' ? 'warning' : 'success'}>{a.classification}</StatusBadge></td>
-                          </tr>
-                        ))}
-                        {job.result.rejected.map((r) => (
-                          <tr key={r.id}>
-                            <td><strong>{r.id}</strong></td>
-                            <td colSpan={3} className="muted">Rejected: {r.reason}</td>
-                            <td><StatusBadge tone="neutral">rejected</StatusBadge></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </section>
-          ))}
-        </div>
-      ) : (
-        <div className="stack">
-          <section className="card">
-            <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-              <h2 className="card__title" style={{ marginBottom: 0 }}>Optional bus GPS summary ({fleet?.site_code ?? site?.code ?? '—'})</h2>
-              <div className="row-wrap">
-                <select className="select" aria-label="Direction" style={{ width: 'auto', minHeight: '2.1rem', fontSize: '0.84rem' }} value={fleetDir} onChange={(e) => setFleetDir(e.target.value as 'inbound' | 'outbound')}>
-                  <option value="inbound">inbound</option>
-                  <option value="outbound">outbound</option>
-                </select>
-                <select className="select" aria-label="IST time band" style={{ width: 'auto', minHeight: '2.1rem', fontSize: '0.84rem' }} value={bandMode} onChange={(e) => setBandMode(e.target.value as 'all' | 'overnight')}>
-                  <option value="all">All hours</option>
-                  <option value="overnight">Night band (22:00–02:00 IST)</option>
-                </select>
-                {fleet?.filtered?.insufficient && <StatusBadge tone="warning">Insufficient evidence (n &lt; {fleet.trip_minimum ?? 20})</StatusBadge>}
-              </div>
-            </div>
-            {fleet?.no_gps_data ? (
-              <div className="notice notice--info">No bus GPS data imported for this project. Site remains fully available for inspections and ClearCorner.</div>
-            ) : fleet?.filtered ? (
-              <>
-                <div className="metrics-row">
-                  <div className="metric-tile"><div className="metric-tile__label">Matched trips</div><div className="metric-tile__value">{fleet.filtered.matched_trips}</div><div className="metric-tile__sub">Minimum: {fleet.trip_minimum}</div></div>
-                  <div className="metric-tile"><div className="metric-tile__label">Approach median</div><div className="metric-tile__value">{fleet.filtered.approach_median_kmh?.toFixed(1) ?? '—'} km/h</div></div>
-                  <div className="metric-tile"><div className="metric-tile__label">Core median</div><div className="metric-tile__value">{fleet.filtered.core_median_kmh?.toFixed(1) ?? '—'} km/h</div></div>
-                  <div className="metric-tile"><div className="metric-tile__label">Gap (App − Core)</div><div className="metric-tile__value">{fleet.filtered.gap_kmh?.toFixed(1) ?? '—'} km/h</div></div>
-                </div>
-                <p>
-                  Raw share &gt; {fleet.target_kmh ?? '—'} km/h: <strong>{fleet.filtered.raw_share_above_target !== null ? `${(fleet.filtered.raw_share_above_target * 100).toFixed(2)}%` : '—'}</strong>
-                  {' · '}Speed-weighted share: <strong>{fleet.filtered.weighted_share_above_target !== null ? `${(fleet.filtered.weighted_share_above_target * 100).toFixed(2)}%` : '—'}</strong>
-                  {' · '}Dwell filtered (assumed): <strong>{fleet.filtered.dwell_filtered_count}</strong>
-                  {fleet.filtered.bootstrap_ci && ` · 95% trip bootstrap gap CI: [${fleet.filtered.bootstrap_ci.gap_kmh_95ci[0].toFixed(1)}, ${fleet.filtered.bootstrap_ci.gap_kmh_95ci[1].toFixed(1)}] km/h`}
-                </p>
-                {fleet.unfiltered && (
-                  <p className="muted" style={{ fontSize: '0.84rem' }}>
-                    Unfiltered comparison (dwell retained): core median {fleet.unfiltered.core_median_kmh?.toFixed(1) ?? '—'} km/h, gap {fleet.unfiltered.gap_kmh?.toFixed(1) ?? '—'} km/h.
-                  </p>
-                )}
-                {fleet.limitations && <div className="notice notice--warning" style={{ marginBottom: 0 }}>{fleet.limitations}</div>}
               </>
-            ) : null}
+            )}
           </section>
-
-          <section className="card card--sand">
-            <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-              <div>
-                <h2 className="card__title" style={{ marginBottom: 0 }}>Import normalized bus GPS CSV</h2>
-                <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>Temporary trip tokens only — no persistent vehicle/driver IDs are stored.</p>
-              </div>
-              <div className="row-wrap">
-                {project.mode === 'DEMO' && (
-                  <button type="button" className="button button--secondary button--small" onClick={() => void generateDemoFleet()}>Generate 25 synthetic trips</button>
-                )}
-                <button type="button" className="button button--danger button--small" onClick={() => void purgeRawTraces()}>Purge raw traces</button>
-              </div>
-            </div>
-            {fleetMsg && <div className="notice notice--info">{fleetMsg}</div>}
-            <div className="form">
-              <textarea
-                className="textarea mono"
-                aria-label="Normalized fleet CSV"
-                placeholder="ping_id,trip_token,time_utc,direction,chainage_m,speed_kmh,stop_distance_m,quality"
-                value={csvText}
-                onChange={(e) => setCsvText(e.target.value)}
-              />
-              <div><button type="button" className="button button--primary" onClick={() => void importFleet()}>Import CSV</button></div>
-            </div>
-          </section>
-          <JourneyRecorder projectId={project.id} />
-        </div>
+        ))
       )}
+
+      <details className="disclosure">
+        <summary className="disclosure__summary">Advanced details</summary>
+        <div className="disclosure__body stack">
+          <div className="table-wrap">
+            <table className="table">
+              <tbody>
+                <tr><td>Detector available</td><td>{modelStatus?.ai_inference_available ? 'Yes' : 'No'}</td></tr>
+                <tr><td>Model</td><td>{modelStatus?.active_model ?? 'Not installed'}</td></tr>
+                <tr><td>Checksum valid</td><td>{modelStatus?.model_checksum_valid ? 'Yes' : 'No'}</td></tr>
+                <tr><td>Supported classes</td><td>{modelStatus?.supported_classes.join(', ') ?? '—'}</td></tr>
+                <tr><td>Plate reading</td><td>Disabled</td></tr>
+              </tbody>
+            </table>
+          </div>
+          {modelStatus?.opencv_conflict_warning && (
+            <div className="notice notice--warning" style={{ marginBottom: 0 }}>{modelStatus.opencv_conflict_warning}</div>
+          )}
+
+          <h3 style={{ fontSize: '0.98rem', margin: '0.5rem 0 0' }}>Manual timing entry</h3>
+          <form className="form" onSubmit={runTimingBatch}>
+            <div className="form__row">
+              <div className="form__field">
+                <label className="form__label" htmlFor="tm-label">Label</label>
+                <input id="tm-label" className="input" value={jobLabel} onChange={(e) => setJobLabel(e.target.value)} required />
+              </div>
+              <div className="form__field">
+                <label className="form__label" htmlFor="tm-source">Source</label>
+                <input id="tm-source" className="input" value={timingSource} onChange={(e) => setTimingSource(e.target.value)} required />
+              </div>
+            </div>
+            <div className="form__row">
+              <div className="form__field"><label className="form__label" htmlFor="tm-dist">Distance (m)</label><input id="tm-dist" type="number" step="0.1" className="input" value={dM} onChange={(e) => setDM(e.target.value)} required /></div>
+              <div className="form__field"><label className="form__label" htmlFor="tm-derr">Distance error (m)</label><input id="tm-derr" type="number" step="0.01" className="input" value={dErr} onChange={(e) => setDErr(e.target.value)} required /></div>
+              <div className="form__field"><label className="form__label" htmlFor="tm-terr">Time error (s)</label><input id="tm-terr" type="number" step="0.01" className="input" value={tErr} onChange={(e) => setTErr(e.target.value)} required /></div>
+              <div className="form__field"><label className="form__label" htmlFor="tm-target">Target (km/h)</label><input id="tm-target" type="number" step="0.1" className="input" value={targetKmh} onChange={(e) => setTargetKmh(e.target.value)} /></div>
+            </div>
+            <textarea className="textarea mono" aria-label="Timing events JSON" placeholder='[{"id":"V1","entry_ms":0,"exit_ms":1500}]' value={eventsJson} onChange={(e) => setEventsJson(e.target.value)} />
+            <div><button type="submit" className="button button--secondary button--small" disabled={!site}>Calculate manual timing</button></div>
+          </form>
+        </div>
+      </details>
     </div>
   );
 }

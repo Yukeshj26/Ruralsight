@@ -3,14 +3,8 @@ import { ApiError } from '../../api/client';
 import { useShell } from '../../app/Shell';
 import { useI18n, type MessageKey } from '../../i18n';
 import { createProject } from './api';
-import { PROJECT_MODES, PROJECT_NAME_MAX, type ProjectMode } from './types';
+import { PROJECT_NAME_MAX } from './types';
 
-interface FieldErrors {
-  name?: string;
-  mode?: string;
-}
-
-/** Count Unicode code points, matching the server's length rule. */
 const charLength = (value: string) => [...value].length;
 
 export function CreateProjectForm() {
@@ -18,55 +12,44 @@ export function CreateProjectForm() {
   const { addProject } = useShell();
   const id = useId();
   const [name, setName] = useState('');
-  const [mode, setMode] = useState<ProjectMode | ''>('');
-  const [errors, setErrors] = useState<FieldErrors>({});
+  const [fieldError, setFieldError] = useState<string | null>(null);
   const [formError, setFormError] = useState<MessageKey | null>(null);
-  const [serverMessage, setServerMessage] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const validate = (): FieldErrors => {
-    const next: FieldErrors = {};
-    const trimmed = name.trim();
-    if (charLength(trimmed) === 0) next.name = t('create.errorRequired');
-    else if (charLength(trimmed) > PROJECT_NAME_MAX) next.name = t('create.errorLength');
-    if (mode === '') next.mode = t('create.errorMode');
-    return next;
-  };
-
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (inFlight.current) return; // guard against double submission
+    if (inFlight.current) return;
     setSuccess(null);
     setFormError(null);
-    setServerMessage(null);
-    const clientErrors = validate();
-    setErrors(clientErrors);
-    if (clientErrors.name || clientErrors.mode || mode === '') {
-      if (clientErrors.name) nameRef.current?.focus();
+    setFieldError(null);
+
+    const trimmed = name.trim();
+    if (charLength(trimmed) === 0) {
+      setFieldError(t('create.errorRequired'));
+      nameRef.current?.focus();
+      return;
+    }
+    if (charLength(trimmed) > PROJECT_NAME_MAX) {
+      setFieldError(t('create.errorLength'));
+      nameRef.current?.focus();
       return;
     }
 
     inFlight.current = true;
     setPending(true);
     try {
-      const project = await createProject({ name: name.trim(), mode });
+      // Production UI always creates real FIELD projects.
+      const project = await createProject({ name: trimmed, mode: 'FIELD' });
       addProject(project);
       setSuccess(t('create.success', { name: project.name }));
       setName('');
-      setMode('');
-      setErrors({});
     } catch (error) {
       if (error instanceof ApiError && error.kind === 'http' && error.status === 422) {
-        const serverErrors: FieldErrors = {};
-        for (const detail of error.details) {
-          if (detail.field === 'name') serverErrors.name = detail.message;
-          else if (detail.field === 'mode') serverErrors.mode = detail.message;
-        }
-        setErrors(serverErrors);
-        if (!serverErrors.name && !serverErrors.mode) setServerMessage(error.message);
+        const msg = error.details[0]?.message ?? error.message;
+        setFieldError(msg);
       } else if (error instanceof ApiError && error.kind === 'unreachable') {
         setFormError('create.errorNetwork');
       } else {
@@ -79,10 +62,8 @@ export function CreateProjectForm() {
   };
 
   const nameId = `${id}-name`;
-  const nameHelpId = `${id}-name-help`;
-  const nameErrorId = `${id}-name-error`;
-  const modeErrorId = `${id}-mode-error`;
-  const modeHelpId = `${id}-mode-help`;
+  const helpId = `${id}-help`;
+  const errorId = `${id}-error`;
 
   return (
     <section className="card" aria-labelledby={`${id}-title`}>
@@ -102,59 +83,26 @@ export function CreateProjectForm() {
             className="input"
             value={name}
             autoComplete="off"
+            placeholder="e.g. Salem District Survey"
             maxLength={PROJECT_NAME_MAX + 50}
-            aria-invalid={errors.name ? true : undefined}
-            aria-describedby={`${nameHelpId}${errors.name ? ` ${nameErrorId}` : ''}`}
+            aria-invalid={fieldError ? true : undefined}
+            aria-describedby={`${helpId}${fieldError ? ` ${errorId}` : ''}`}
             onChange={(e) => setName(e.target.value)}
             disabled={pending}
           />
-          <p id={nameHelpId} className="form__help">
+          <p id={helpId} className="form__help">
             {t('create.nameHelp')}
           </p>
-          {errors.name && (
-            <p id={nameErrorId} className="form__error">
-              {errors.name}
+          {fieldError && (
+            <p id={errorId} className="form__error">
+              {fieldError}
             </p>
           )}
         </div>
 
-        <fieldset
-          className="form__field form__fieldset"
-          aria-describedby={`${modeHelpId}${errors.mode ? ` ${modeErrorId}` : ''}`}
-          disabled={pending}
-        >
-          <legend className="form__label">{t('create.mode')}</legend>
-          <div className="mode-options">
-            {PROJECT_MODES.map((option) => (
-              <label key={option} className={`mode-option${mode === option ? ' mode-option--checked' : ''}`}>
-                <input
-                  type="radio"
-                  name="mode"
-                  value={option}
-                  checked={mode === option}
-                  onChange={() => setMode(option)}
-                  aria-invalid={errors.mode ? true : undefined}
-                />
-                <span className="mode-option__text">
-                  <span className="mode-option__title">{t(`mode.${option}`)}</span>
-                  <span className="mode-option__hint">{t(`mode.${option}.hint`)}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-          <p id={modeHelpId} className="form__help">
-            {t('create.modeHelp')}
-          </p>
-          {errors.mode && (
-            <p id={modeErrorId} className="form__error">
-              {errors.mode}
-            </p>
-          )}
-        </fieldset>
-
-        {(formError || serverMessage) && (
+        {formError && (
           <p className="notice notice--error" role="alert">
-            {formError ? t(formError) : serverMessage}
+            {t(formError)}
           </p>
         )}
         {success && (

@@ -27,6 +27,10 @@ def _setup_video_job(client: TestClient) -> tuple[str, str]:
 
 
 def test_corrupt_video_rejected_and_analyze_honestly_guarded(client: TestClient) -> None:
+    from dataclasses import replace
+
+    # Explicitly test header-only fallback when optional vision worker / PyAV decoder is absent.
+    client.app.state.settings = replace(client.app.state.settings, vision_python=None)
     pid, jid = _setup_video_job(client)
 
     # Disguised non-video garbage rejected with 422

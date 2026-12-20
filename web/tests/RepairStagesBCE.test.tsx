@@ -64,7 +64,7 @@ beforeEach(async () => {
 });
 
 describe('Stage C & E offline persistence regressions', () => {
-  it('refuses silently claiming disk persistence when IndexedDB is unavailable and supports atomic bundle storage', async () => {
+  it('guides 5-step inspection wizard, refuses fake disk save without IndexedDB, and supports atomic bundle storage', async () => {
     window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, FIELD_PROJ.id);
     mockApi({
       'GET /api/v1/projects': () => json([FIELD_PROJ]),
@@ -76,20 +76,24 @@ describe('Stage C & E offline persistence regressions', () => {
     });
 
     const user = userEvent.setup();
-    renderApp('/infrastructure-audit');
-    await screen.findByText(/Record field audit \(S01\)/i);
+    renderApp('/inspect');
+    expect(await screen.findByText(/Select or capture location/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
 
-    await user.type(screen.getByLabelText(/Safe observation point/i), 'West shoulder');
-    await user.type(screen.getByLabelText(/Finding summary/i), 'Hedge blocks view');
     const photo = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'blocked.png', { type: 'image/png' });
     await user.upload(screen.getByLabelText('Upload inspection photo'), photo);
     expect(await screen.findByText(/blocked\.png/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
 
-    await user.click(screen.getByRole('button', { name: /Save inspection/i }));
-    // jsdom has no IndexedDB: UI must refuse to pretend memory-only saved to disk!
-    expect(await screen.findByText(/Durable IndexedDB storage is unavailable/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Poor visibility' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
 
-    // Atomic bundle helper writes audit + media + attachment Blob together in order.
+    await user.type(screen.getByLabelText(/Short summary/i), 'Hedge blocks view');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await user.click(screen.getByRole('button', { name: 'Save inspection' }));
+    expect(await screen.findByText(/Offline storage is unavailable/i)).toBeInTheDocument();
+
     await enqueueAtomicBundle(
       [
         {
@@ -206,8 +210,6 @@ describe('Stage C & E offline persistence regressions', () => {
     mockApi({
       'GET /api/v1/projects': () => json([FIELD_PROJ]),
       [`GET /api/v1/projects/${FIELD_PROJ.id}/sites`]: () => json({ data: [FIELD_SITE], units: {}, sample_count: 1, source_status: 'ok', evidence_ids: [], warnings: [], revision: 1 }),
-      [`GET /api/v1/projects/${FIELD_PROJ.id}/video/model-status`]: () => json({ ai_inference_available: false, opencv_installed: false, ultralytics_installed: false, status_message: 'No weights', supported_classes: ['car'], plate_ocr_enabled: false }),
-      [`GET /api/v1/projects/${FIELD_PROJ.id}/video/jobs`]: () => json({ data: [], units: {}, sample_count: 0, source_status: 'unknown', evidence_ids: [], warnings: [], revision: 1 }),
       [`GET /api/v1/projects/${FIELD_PROJ.id}/fleet/summary?site_id=${FIELD_SITE.id}&direction=inbound`]: () => json({ data: { no_gps_data: true }, units: {}, sample_count: 0, source_status: 'unknown', evidence_ids: [], warnings: [], revision: 1 }),
       [`GET /api/v1/projects/${FIELD_PROJ.id}/journeys`]: () => json({ data: [], units: {}, sample_count: 0, source_status: 'unknown', evidence_ids: [], warnings: [], revision: 1 }),
       [`POST /api/v1/projects/${FIELD_PROJ.id}/journeys`]: (init) => {
@@ -217,8 +219,7 @@ describe('Stage C & E offline persistence regressions', () => {
     });
 
     const user = userEvent.setup();
-    renderApp('/speed');
-    await user.click(await screen.findByRole('tab', { name: /Bus data/i }));
+    renderApp('/analysis?tab=journeys');
     expect(await screen.findByText(/Restored interrupted journey.*in review state/i)).toBeInTheDocument();
     expect(screen.getByText('review')).toBeInTheDocument();
 
@@ -228,7 +229,6 @@ describe('Stage C & E offline persistence regressions', () => {
     const samples = sentBody!.samples as { lat: number | null; lon: number | null }[];
     expect(samples[0]!.lat).toBeNull();
     expect(samples[0]!.lon).toBeNull();
-    // Draft cleaned after save
     expect(await listJourneyRecords(FIELD_PROJ.id, 'loopback')).toHaveLength(0);
     vi.restoreAllMocks();
   });
