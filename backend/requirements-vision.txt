@@ -1,0 +1,8 @@
+# Optional CPU vision dependencies for Stage F (not required by core app).
+# Install inside a separate .venv-vision after reviewing model and package licences
+# (e.g. AGPL-3.0 for Ultralytics YOLO; MIT for ByteTrack; LGPL/BSD for PyAV).
+# Configure core server with RURAL_SIGHT_VISION_PYTHON=E:\rural-sight\.venv-vision\Scripts\python.exe
+av>=12.0.0
+opencv-python-headless>=4.10.0
+ultralytics>=8.3.0
+lap>=0.5.12

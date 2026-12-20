@@ -1,0 +1,11 @@
+# Two-Minute Demo Script (120 s)
+
+> Reproducible completely offline on `http://127.0.0.1:8000` in the pre-seeded **Rural India Demo** (`DEMO`) project.
+
+| Time | Action | Key point to state |
+|------|--------|--------------------|
+| **0–20 s** | Open **Overview** (`/`). Point to the amber **Synthetic example** banner and corridor map selecting **V01 — School junction**. | A two-wheeler waits where a village road joins a highway. A stopped bus and hedge limit sight distance even when traffic speed is unchanged. This scene is synthetic. |
+| **20–50 s** | Click **Junction view**. Show *School pickup* (right = **14.00 m**). Move bus slider / click *Bus moved (22 m + hedge)* → right becomes **25.00 m** (hedge now controls). Toggle *hedge* off → **34.22 m**. Click *Market day (all)* → left becomes **22.00 m**. | ClearCorner reveals *overlapping* obstructions so engineers avoid fixing only one blocker blindly. Note the 2D model limitation. |
+| **50–70 s** | Open **Inspections**, record a daylight observation at V01 (show night stays `unknown`), show standalone offline HTML download link. Briefly open **Speed → Phone video** (show `timing calculation only`: 60 / 40 uncertain / 30 km/h + 2 rejected, detector weights unavailable) and **Bus data** (3 matched trips, 15 km/h gap, `insufficient`). | The tool works without GPS or AI weights, and clearly separates missing/insufficient evidence. |
+| **70–90 s** | Open **Budget**. Click **₹50,000 demo** → `C + D` (18 low pts). Click **₹40,000 demo** → `C + E` (14 low pts). Click **₹14,999 infeasible** → infeasible by **₹1**. Toggle *Require pair AB* in the separate **ABCDE camera scenario** (`CDE` 27.20 stress vs `ABC` 48.60 dry / 17.2375 stress). | Hard INR budget cap, mandatory site never silently dropped, camera coverage kept separate from budget points. |
+| **90–120 s** | Open **Outcomes** (show separate synthetic `-15 / -5 / -10 pp` example with *interval unavailable* vs separate modelled ClearCorner gain). Open **Reports** → click **Run live checks**, preview **Print / PDF** and redacted CSV/JSON exports. | Explain who approves physical works (qualified road authority), how follow-up checks happen, and that real field trials & pixel inference remain untested. |

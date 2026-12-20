@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RURAL-SIGHT 2.0 — Offline Field Inspection Form</title>
+  <style>
+    :root {
+      --bg: #FAF7F2; --sand: #F2EDE4; --card: #FFFFFF; --ink: #2C2C2C;
+      --body: #444444; --sage: #4E7A54; --terracotta: #AC5832; --border: #DDD5C7;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--body); font-family: 'Segoe UI', 'Nirmala UI', 'Noto Sans Tamil', system-ui, sans-serif; line-height: 1.5; }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    h1 { font-family: Georgia, serif; color: var(--ink); font-size: 1.75rem; margin: 0; }
+    h2 { font-family: Georgia, serif; color: var(--ink); font-size: 1.2rem; margin: 0 0 12px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 20px; margin-bottom: 16px; }
+    .note { background: var(--sand); border-left: 4px solid var(--sage); padding: 12px 14px; border-radius: 10px; font-size: 0.92rem; margin-bottom: 16px; }
+    label { display: block; font-weight: 600; color: var(--ink); margin: 12px 0 6px; }
+    input, select, textarea { width: 100%; min-height: 48px; padding: 10px 14px; font: inherit; color: var(--ink); background: #fff; border: 1px solid #C8BEAE; border-radius: 14px; }
+    textarea { min-height: 88px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .checks { display: flex; flex-wrap: wrap; gap: 10px; }
+    .check-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 14px; background: var(--sand); border-radius: 999px; font-weight: 500; cursor: pointer; }
+    .check-pill input { width: 20px; height: 20px; min-height: 20px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+    button { min-height: 48px; padding: 0 20px; font: inherit; font-weight: 600; border-radius: 999px; border: 1px solid transparent; cursor: pointer; }
+    .btn-primary { background: var(--terracotta); color: #fff; }
+    .btn-secondary { background: #fff; color: var(--ink); border-color: #B6AA97; }
+    .btn-sage { background: var(--sage); color: #fff; }
+    pre { background: var(--sand); border-radius: 14px; padding: 12px; overflow-x: auto; font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; }
+    .status { font-size: 0.9rem; font-weight: 600; color: var(--sage); margin-top: 8px; }
+    @media print { .no-print { display: none !important; } body { background: #fff; padding: 0; } .card { border-radius: 0; border-color: #999; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1 id="title">RURAL-SIGHT 2.0 — Offline Field Form</h1>
+        <small id="subtitle">Works completely offline. No photos, EXIF, passwords or server connection required.</small>
+      </div>
+      <div class="no-print">
+        <button type="button" class="btn-secondary" id="langBtn">தமிழ் / EN</button>
+      </div>
+    </header>
+
+    <div class="note" id="safetyNote">
+      Observe only from a safe, protected position off the carriageway. Do not enter live traffic. Daylight visits leave night visibility as "unknown".
+    </div>
+
+    <form id="auditForm">
+      <section class="card">
+        <h2 id="secMeta">1. Survey context</h2>
+        <div class="grid">
+          <div>
+            <label for="surveyId" id="lblSurvey">Survey ID (opaque)</label>
+            <input id="surveyId" required readonly />
+          </div>
+          <div>
+            <label for="siteCode" id="lblSite">Site code</label>
+            <input id="siteCode" value="V01" required placeholder="e.g. V01" />
+          </div>
+          <div>
+            <label for="direction" id="lblDir">Travel direction</label>
+            <select id="direction">
+              <option value="inbound">inbound</option>
+              <option value="outbound">outbound</option>
+            </select>
+          </div>
+          <div>
+            <label for="conditions" id="lblCond">Conditions</label>
+            <select id="conditions">
+              <option value="day">day (night stays unknown)</option>
+              <option value="rain_day">rain_day (night stays unknown)</option>
+              <option value="dusk">dusk</option>
+              <option value="night">night</option>
+              <option value="unknown">unknown</option>
+            </select>
+          </div>
+          <div>
+            <label for="role" id="lblRole">Observer role</label>
+            <input id="role" value="field_officer" required />
+          </div>
+          <div>
+            <label for="observedAt" id="lblTime">Observation time (ISO)</label>
+            <input id="observedAt" required />
+          </div>
+        </div>
+        <label for="obsPoint" id="lblPoint">Observation point (safe location)</label>
+        <input id="obsPoint" required placeholder="e.g. West shoulder 2 m behind near edge" />
+        <label for="subject" id="lblSubject">Finding summary</label>
+        <input id="subject" placeholder="e.g. Blocked right sight line near school exit" />
+        <label id="lblUsers">People exposed</label>
+        <div class="checks" id="peopleBox">
+          <label class="check-pill"><input type="checkbox" value="schoolchildren" /><span>Schoolchildren</span></label>
+          <label class="check-pill"><input type="checkbox" value="pedestrians" /><span>Pedestrians</span></label>
+          <label class="check-pill"><input type="checkbox" value="two-wheeler riders" /><span>Two-wheelers</span></label>
+          <label class="check-pill"><input type="checkbox" value="bus passengers" /><span>Bus passengers</span></label>
+          <label class="check-pill"><input type="checkbox" value="vendors" /><span>Vendors</span></label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 id="secCheck">2. Infrastructure checklist</h2>
+        <div class="grid" id="checklistGrid"></div>
+        <label for="nightVis" id="lblNight">Night visibility (auto-set to unknown for day visits)</label>
+        <select id="nightVis">
+          <option value="unknown">unknown</option>
+          <option value="not_assessed">not_assessed</option>
+          <option value="adequate">adequate</option>
+          <option value="poor">poor</option>
+          <option value="absent">absent</option>
+        </select>
+        <label for="notes" id="lblNotes">Field notes &amp; uncertainty</label>
+        <textarea id="notes" placeholder="Describe what could not be observed or measured."></textarea>
+      </section>
+
+      <section class="card no-print">
+        <h2 id="secExport">3. Export packet (no raw media)</h2>
+        <div class="actions">
+          <button type="button" class="btn-primary" id="exportBtn">Download JSON Packet</button>
+          <button type="button" class="btn-sage" id="previewBtn">Preview JSON</button>
+          <button type="button" class="btn-secondary" id="printBtn">Print Sheet</button>
+          <button type="button" class="btn-secondary" id="clearBtn">Clear Device Draft</button>
+        </div>
+        <p class="status" id="statusMsg"></p>
+        <pre id="previewOut" hidden></pre>
+      </section>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      const DRAFT_KEY = 'rs2_offline_field_draft_v1';
+      const FIELDS = [
+        ['visibility', 'Sight visibility / பார்வை தெளிவு'],
+        ['signs', 'Warning signs / எச்சரிக்கை பலகை'],
+        ['lane_markings', 'Lane markings / பாதை குறியீடுகள்'],
+        ['edge_markings', 'Edge markings / ஓரக் கோடுகள்'],
+        ['walking_space', 'Walking space / நடைபாதை'],
+        ['crossing_access', 'Crossing access / கடக்கும் இடம்'],
+        ['drainage_shoulder', 'Drainage & shoulder / வடிகால், தோள்பட்டை'],
+        ['vegetation', 'Vegetation clearance / செடி, கொடி'],
+        ['sight_obstructions', 'Sight obstructions / பார்வை தடைகள்'],
+        ['lighting', 'Street lighting / தெரு விளக்கு'],
+        ['temporary_parking', 'Temporary parking / தற்காலிக நிறுத்தம்']
+      ];
+      const OPTS = ['not_assessed', 'present', 'defective', 'absent', 'yes', 'no', 'unknown', 'not_applicable'];
+
+      const I18N = {
+        en: {
+          title: 'RURAL-SIGHT 2.0 — Offline Field Form',
+          subtitle: 'Works completely offline. No photos, EXIF, passwords or server connection required.',
+          safetyNote: 'Observe only from a safe, protected position off the carriageway. Do not enter live traffic. Daylight visits leave night visibility as "unknown".',
+          secMeta: '1. Survey context', secCheck: '2. Infrastructure checklist', secExport: '3. Export packet (no raw media)',
+          exportBtn: 'Download JSON Packet', previewBtn: 'Preview JSON', printBtn: 'Print Sheet', clearBtn: 'Clear Device Draft'
+        },
+        ta: {
+          title: 'RURAL-SIGHT 2.0 — இணையமில்லா களப் படிவம்',
+          subtitle: 'முற்றிலும் இணையமின்றி இயங்கும். புகைப்படங்கள், EXIF அல்லது கடவுச்சொல் இல்லை.',
+          safetyNote: 'பாதுகாப்பான இடத்தில் இருந்தே கவனிக்கவும். போக்குவரத்து பாதையில் நுழைய வேண்டாம். பகல் நேரப் பார்வையில் இரவு பார்வை "unknown" என இருக்கும்.',
+          secMeta: '1. ஆய்வு விவரங்கள்', secCheck: '2. உள்கட்டமைப்பு சரிபார்ப்பு', secExport: '3. தரவுப் பொதி பதிவிறக்கம்',
+          exportBtn: 'JSON பதிவிறக்கம்', previewBtn: 'முன்னோட்டம்', printBtn: 'அச்சிடுக', clearBtn: 'வரைவை அழி'
+        }
+      };
+      let lang = 'en';
+
+      function makeId() {
+        const rand = (window.crypto && crypto.getRandomValues) ? crypto.getRandomValues(new Uint32Array(2)) : [Date.now(), Math.floor(Math.random() * 1e9)];
+        return 'srv_' + Array.from(rand).map(n => n.toString(16)).join('');
+      }
+
+      const grid = document.getElementById('checklistGrid');
+      FIELDS.forEach(([key, label]) => {
+        const div = document.createElement('div');
+        const lbl = document.createElement('label');
+        lbl.setAttribute('for', 'chk_' + key);
+        lbl.textContent = label;
+        const sel = document.createElement('select');
+        sel.id = 'chk_' + key;
+        sel.dataset.field = key;
+        OPTS.forEach(o => {
+          const opt = document.createElement('option');
+          opt.value = o;
+          opt.textContent = o;
+          sel.appendChild(opt);
+        });
+        div.appendChild(lbl);
+        div.appendChild(sel);
+        grid.appendChild(div);
+      });
+
+      function buildPacket() {
+        const cond = document.getElementById('conditions').value;
+        const nightEl = document.getElementById('nightVis');
+        const night = (cond === 'day' || cond === 'rain_day') ? 'unknown' : nightEl.value;
+        const checklist = {};
+        FIELDS.forEach(([k]) => { checklist[k] = document.getElementById('chk_' + k).value; });
+        const people = Array.from(document.querySelectorAll('#peopleBox input:checked')).map(el => el.value);
+        return {
+          schema_version: 'rs2-field-packet-1',
+          survey_id: document.getElementById('surveyId').value.trim(),
+          site_code: document.getElementById('siteCode').value.trim(),
+          direction: document.getElementById('direction').value,
+          observer_role: document.getElementById('role').value.trim(),
+          observed_at: document.getElementById('observedAt').value.trim(),
+          observation_point: document.getElementById('obsPoint').value.trim(),
+          conditions: cond,
+          people_exposed: people,
+          subject: document.getElementById('subject').value.trim(),
+          category: 'visibility',
+          checklist,
+          night_visibility: night,
+          notes: document.getElementById('notes').value.trim()
+        };
+      }
+
+      function saveDraft() {
+        try {
+          localStorage.setItem(DRAFT_KEY, JSON.stringify(buildPacket()));
+          document.getElementById('statusMsg').textContent = 'Draft saved locally on this device.';
+        } catch (e) {
+          document.getElementById('statusMsg').textContent = 'Browser storage unavailable — use Download JSON Packet directly.';
+        }
+      }
+
+      function loadDraft() {
+        try {
+          const raw = localStorage.getItem(DRAFT_KEY);
+          if (!raw) return false;
+          const p = JSON.parse(raw);
+          document.getElementById('surveyId').value = p.survey_id || makeId();
+          document.getElementById('siteCode').value = p.site_code || 'V01';
+          document.getElementById('direction').value = p.direction || 'inbound';
+          document.getElementById('role').value = p.observer_role || 'field_officer';
+          document.getElementById('observedAt').value = p.observed_at || new Date().toISOString();
+          document.getElementById('obsPoint').value = p.observation_point || '';
+          document.getElementById('conditions').value = p.conditions || 'day';
+          document.getElementById('subject').value = p.subject || '';
+          document.getElementById('notes').value = p.notes || '';
+          document.getElementById('nightVis').value = p.night_visibility || 'unknown';
+          if (p.checklist) {
+            FIELDS.forEach(([k]) => {
+              if (p.checklist[k]) document.getElementById('chk_' + k).value = p.checklist[k];
+            });
+          }
+          const exposed = new Set(p.people_exposed || []);
+          document.querySelectorAll('#peopleBox input').forEach(el => { el.checked = exposed.has(el.value); });
+          return true;
+        } catch (e) { return false; }
+      }
+
+      if (!loadDraft()) {
+        document.getElementById('surveyId').value = makeId();
+        document.getElementById('observedAt').value = new Date().toISOString();
+      }
+
+      document.getElementById('auditForm').addEventListener('change', () => {
+        const cond = document.getElementById('conditions').value;
+        if (cond === 'day' || cond === 'rain_day') document.getElementById('nightVis').value = 'unknown';
+        saveDraft();
+      });
+
+      document.getElementById('langBtn').addEventListener('click', () => {
+        lang = lang === 'en' ? 'ta' : 'en';
+        const d = I18N[lang];
+        Object.entries(d).forEach(([id, txt]) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = txt;
+        });
+      });
+
+      document.getElementById('previewBtn').addEventListener('click', () => {
+        const out = document.getElementById('previewOut');
+        out.textContent = JSON.stringify(buildPacket(), null, 2);
+        out.hidden = false;
+      });
+
+      document.getElementById('exportBtn').addEventListener('click', () => {
+        const pkt = buildPacket();
+        const blob = new Blob([JSON.stringify(pkt, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = pkt.survey_id + '-' + pkt.site_code + '.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        document.getElementById('statusMsg').textContent = 'Exported ' + pkt.survey_id + ' (no media/EXIF).';
+      });
+
+      document.getElementById('printBtn').addEventListener('click', () => window.print());
+
+      document.getElementById('clearBtn').addEventListener('click', () => {
+        try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+        document.getElementById('auditForm').reset();
+        document.getElementById('surveyId').value = makeId();
+        document.getElementById('observedAt').value = new Date().toISOString();
+        document.getElementById('previewOut').hidden = true;
+        document.getElementById('statusMsg').textContent = 'Local draft cleared.';
+      });
+    })();
+  </script>
+</body>
+</html>

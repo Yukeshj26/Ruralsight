@@ -1,0 +1,10 @@
+ping_id,trip_token,time_utc,direction,chainage_m,speed_kmh,stop_distance_m,quality
+p01,run01,2026-01-05T02:00:00Z,inbound,1900,54,800,good
+p02,run01,2026-01-05T02:00:30Z,inbound,2250,30,450,good
+p03,run02,2026-01-05T02:25:00Z,inbound,1950,60,750,good
+p04,run02,2026-01-05T02:25:30Z,inbound,2400,45,300,good
+p04,run02,2026-01-05T02:25:30Z,inbound,2400,45,300,good
+p05,run03,2026-01-05T02:45:00Z,inbound,2010,66,690,good
+p06,run03,2026-01-05T02:45:30Z,inbound,2535,60,165,good
+p07,run03,2026-01-05T02:46:00Z,inbound,2699,2,1,good
+p08,run04,2026-01-05T03:10:00Z,inbound,2500,75,200,poor

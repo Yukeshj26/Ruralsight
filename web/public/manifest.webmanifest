@@ -1,0 +1,16 @@
+{
+  "name": "RURAL-SIGHT 2.0",
+  "short_name": "RURAL-SIGHT",
+  "description": "Offline-first rural road safety field data collection and planning",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#4E7A54",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

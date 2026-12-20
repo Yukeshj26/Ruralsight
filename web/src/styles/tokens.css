@@ -1,0 +1,63 @@
+/* Design tokens — Warm civic theme inspired by calm clinic legibility.
+ * Local/system fonts only (zero external CDN requests).
+ * High contrast (WCAG AA+) across cream canvas, sand surfaces and white panels.
+ */
+:root {
+  --font-serif: 'Cormorant Garamond', Georgia, 'Times New Roman', 'Nirmala UI', 'Noto Serif Tamil', serif;
+  --font-sans: 'DM Sans', 'Segoe UI', 'Nirmala UI', 'Noto Sans', 'Noto Sans Tamil', 'Latha',
+    system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /* Core palette */
+  --color-canvas: #faf7f2;        /* Warm cream canvas & header */
+  --color-bg: #faf7f2;
+  --color-sand: #f2ede4;          /* Secondary warm surface */
+  --color-surface: #ffffff;       /* White panels */
+  --color-border: #e0d7c9;        /* Subtle warm border */
+  --color-border-strong: #b8ac99; /* Input & control border */
+
+  /* Ink */
+  --color-heading: #2c2c2c;       /* Charcoal headings */
+  --color-navy: #2c2c2c;          /* Back-compat alias for headings */
+  --color-text: #444444;          /* Charcoal body copy */
+  --color-muted: #665e53;         /* Warm muted text (>5.8:1 on white) */
+
+  /* Brand & accents */
+  --color-sage: #4e7a54;          /* Active nav & title italic accent */
+  --color-sage-dark: #3d6242;
+  --color-sage-soft: #e9f1ea;
+  --color-terracotta: #c4714a;    /* Warm accent */
+  --color-primary: #ac5832;       /* Deep terracotta pill buttons (white text >= 4.7:1) */
+  --color-primary-hover: #914624;
+  --color-teal: #4e7a54;          /* Back-compat alias */
+  --color-teal-dark: #3d6242;
+  --color-teal-soft: #e9f1ea;
+  --color-focus: #4e7a54;
+
+  /* Status tokens (always paired with icons & text labels) */
+  --color-success: #2f5e39;
+  --color-success-bg: #e6f2e8;
+  --color-warning: #87470b;
+  --color-warning-bg: #fdf1db;
+  --color-danger: #99251b;
+  --color-danger-bg: #fbe9e7;
+  --color-demo: #7d3c11;
+  --color-demo-bg: #fbe8cb;
+  --color-field: #295233;
+  --color-field-bg: #dceee0;
+
+  /* Radii & elevation */
+  --radius-sm: 14px;              /* Inputs */
+  --radius: 20px;                 /* Panels */
+  --radius-pill: 999px;           /* Buttons & badges */
+  --shadow: 0 1px 3px rgb(44 44 44 / 5%), 0 4px 16px rgb(44 44 44 / 4%);
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --sidebar-width: 16.5rem;
+  --topbar-height: 4.25rem;
+  --drawer-width: 22rem;
+}

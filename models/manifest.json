@@ -1,0 +1,11 @@
+{
+  "manifest_version": 1,
+  "model_name": null,
+  "version": null,
+  "licence": "Review code and weights licence before adding local weights (e.g. AGPL-3.0 for Ultralytics YOLO; MIT for ByteTrack).",
+  "sha256": null,
+  "supported_classes": ["motorcycle", "car", "bus", "truck"],
+  "unsupported_classes_policy": "tractor and ambiguous detections stay 'unknown' unless locally validated",
+  "plate_ocr": false,
+  "notes": "No detector weights are bundled or auto-downloaded. Place authorized local weights in models/ and fill sha256 to enable CPU pixel inference."
+}
